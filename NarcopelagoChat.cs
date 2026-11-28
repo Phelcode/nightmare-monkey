@@ -739,7 +739,7 @@ namespace Narcopelago
 
             GameObject contentGO = new GameObject("ChatLogContent");
             contentGO.transform.SetParent(viewportGO.transform, false);
-            _contentRect = contentGO.GetComponent<RectTransform>();
+            _contentRect = contentGO.AddComponent<RectTransform>(); // plain GameObject has no RectTransform until one is added
             _contentRect.anchorMin = new Vector2(0f, 1f);
             _contentRect.anchorMax = new Vector2(1f, 1f);
             _contentRect.pivot = new Vector2(0.5f, 1f);
