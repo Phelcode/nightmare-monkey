@@ -932,9 +932,11 @@ namespace Narcopelago
             _logText.verticalOverflow = VerticalWrapMode.Overflow;
             _logText.supportRichText = false;
             _logText.raycastTarget = false;
+            // Stretch over the whole content rect (a zero-height rect can end up
+            // rendering nothing); UpperLeft alignment puts the text at the top.
             RectTransform textRect = logTextGO.GetComponent<RectTransform>();
-            textRect.anchorMin = new Vector2(0f, 1f);
-            textRect.anchorMax = new Vector2(1f, 1f);
+            textRect.anchorMin = Vector2.zero;
+            textRect.anchorMax = Vector2.one;
             textRect.pivot = new Vector2(0f, 1f);
             textRect.offsetMin = Vector2.zero;
             textRect.offsetMax = Vector2.zero;
