@@ -584,23 +584,33 @@ namespace Narcopelago
             if (_logText == null || _contentRect == null || _scrollRect == null || _viewportRect == null)
                 return;
 
-            StringBuilder sb = new StringBuilder();
-            for (int i = 0; i < _lines.Count; i++)
+            try
             {
-                if (sb.Length > 0)
-                    sb.Append('\n');
-                sb.Append(_lines[i]);
+                StringBuilder sb = new StringBuilder();
+                for (int i = 0; i < _lines.Count; i++)
+                {
+                    if (sb.Length > 0)
+                        sb.Append('\n');
+                    sb.Append(_lines[i]);
+                }
+                _logText.text = sb.ToString();
+
+                Canvas.ForceUpdateCanvases();
+                float viewportHeight = _viewportRect.rect.height;
+                float preferred = 0f;
+                try { preferred = _logText.preferredHeight; }
+                catch { preferred = (_lines.Count + 1) * 18f; } // fallback: ~18px per 14pt line
+                float contentHeight = Mathf.Max(viewportHeight, preferred + 4f);
+                _contentRect.sizeDelta = new Vector2(_contentRect.sizeDelta.x, contentHeight);
+
+                Canvas.ForceUpdateCanvases();
+                if (_stickToBottom)
+                    _scrollRect.verticalNormalizedPosition = 0f;
             }
-            _logText.text = sb.ToString();
-
-            Canvas.ForceUpdateCanvases();
-            float viewportHeight = _viewportRect.rect.height;
-            float contentHeight = Mathf.Max(viewportHeight, _logText.preferredHeight + 4f);
-            _contentRect.sizeDelta = new Vector2(_contentRect.sizeDelta.x, contentHeight);
-
-            Canvas.ForceUpdateCanvases();
-            if (_stickToBottom)
-                _scrollRect.verticalNormalizedPosition = 0f;
+            catch (Exception ex)
+            {
+                MelonLogger.Error($"[Chat] Error refreshing chat log: {ex.Message}");
+            }
         }
 
         /// <summary>
