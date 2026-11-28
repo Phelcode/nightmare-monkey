@@ -220,14 +220,14 @@ namespace Narcopelago
             else
                 EnsureUiCreated();
 
-            // Pin the log to the bottom one frame after its content was resized,
-            // so the layout is fully settled when the position is applied.
-            if (_pinToBottomPending && _scrollRect != null)
+            // Re-assert the bottom pin one frame after the content was resized,
+            // in case a layout pass moved it in between.
+            if (_pinToBottomPending && _scrollRect != null && _contentRect != null && _viewportRect != null)
             {
                 _pinToBottomPending = false;
                 Canvas.ForceUpdateCanvases();
-                _scrollRect.verticalNormalizedPosition = 0f; // 0 = bottom (newest)
-                Canvas.ForceUpdateCanvases();
+                PinContentToBottom();
+                _stickToBottom = true;
             }
 
             int processed = 0;
@@ -252,6 +252,20 @@ namespace Narcopelago
             // movement keys (A/D) scroll the log while playing.
             if (_scrollRect != null)
                 _scrollRect.enabled = _wasPhoneOpen;
+
+            // Hard-lock the content horizontally: horizontal scrolling is disabled
+            // on the ScrollRect, so force the x position back every frame in case
+            // anything else moved it (the log must never scroll sideways).
+            if (_contentRect != null && _viewportRect != null)
+            {
+                float x = 4f + ContentWidth() * 0.5f;
+                Vector2 p = _contentRect.anchoredPosition;
+                if (Mathf.Abs(p.x - x) > 0.01f)
+                {
+                    p.x = x;
+                    _contentRect.anchoredPosition = p;
+                }
+            }
 
             bool enterDown = Input.GetKeyDown(KeyCode.Return) || Input.GetKeyDown(KeyCode.KeypadEnter);
             bool escapeDown = Input.GetKeyDown(KeyCode.Escape);
@@ -620,19 +634,31 @@ namespace Narcopelago
                 }
                 _logText.text = sb.ToString();
 
-                Canvas.ForceUpdateCanvases();
+                // Set the content width first so the wrap measurement below uses
+                // the exact width the text will actually be rendered at.
+                float w = ContentWidth();
                 float viewportHeight = _viewportRect.rect.height;
+                _contentRect.sizeDelta = new Vector2(w, Mathf.Max(viewportHeight, _contentRect.sizeDelta.y));
+                Canvas.ForceUpdateCanvases();
+
                 float preferred = 0f;
                 try { preferred = _logText.preferredHeight; }
-                catch { preferred = (_lines.Count + 1) * 18f; } // fallback: ~18px per 14pt line
+                catch { preferred = 0f; }
                 if (preferred <= 0f)
-                    preferred = (_lines.Count + 1) * 18f;
+                    preferred = (_lines.Count + 1) * 18f; // fallback: ~18px per 14pt line
                 float contentHeight = Mathf.Max(viewportHeight, preferred + 4f);
-                _contentRect.sizeDelta = new Vector2(CONTENT_WIDTH, contentHeight);
+                _contentRect.sizeDelta = new Vector2(w, contentHeight);
+
+                Vector2 p = _contentRect.anchoredPosition;
+                p.x = 4f + w * 0.5f; // keep the content clear of the scrollbar on the right
+                _contentRect.anchoredPosition = p;
 
                 Canvas.ForceUpdateCanvases();
                 if (_stickToBottom)
-                    _pinToBottomPending = true; // applied next frame, after layout
+                {
+                    PinContentToBottom();
+                    _pinToBottomPending = true; // re-asserted next frame, after layout
+                }
             }
             catch (Exception ex)
             {
@@ -647,11 +673,38 @@ namespace Narcopelago
         /// </summary>
         private static void OnScrollChanged(Vector2 pos)
         {
+            // Ignore position changes caused by our own resize/pin below.
+            if (_pinToBottomPending)
+                return;
             if (_contentRect != null && _viewportRect != null &&
                 _contentRect.rect.height > _viewportRect.rect.height + 1f)
             {
                 _stickToBottom = pos.y <= 0.01f;
             }
+        }
+
+        /// <summary>
+        /// Width the log content should have: viewport width minus a left margin
+        /// and the scrollbar on the right, so wrapped text always fits.
+        /// </summary>
+        private static float ContentWidth()
+        {
+            float viewW = _viewportRect != null ? _viewportRect.rect.width : 380f;
+            return Mathf.Max(120f, viewW - 24f);
+        }
+
+        /// <summary>
+        /// Moves the scroll content so its bottom edge aligns with the viewport
+        /// bottom, i.e. the newest chat lines are the ones visible.
+        /// </summary>
+        private static void PinContentToBottom()
+        {
+            if (_contentRect == null || _viewportRect == null)
+                return;
+            float y = Mathf.Max(0f, _contentRect.rect.height - _viewportRect.rect.height);
+            Vector2 p = _contentRect.anchoredPosition;
+            p.y = y;
+            _contentRect.anchoredPosition = p;
         }
 
         /// <summary>
@@ -790,9 +843,12 @@ namespace Narcopelago
             _logText.verticalOverflow = VerticalWrapMode.Overflow;
             _logText.supportRichText = false;
             _logText.raycastTarget = false;
+            // Text stretches across the full content width (so wrapping matches the
+            // measured height) and grows downward from the top with overflow.
             RectTransform textRect = _logText.GetComponent<RectTransform>();
-            textRect.anchorMin = Vector2.zero;
-            textRect.anchorMax = Vector2.one;
+            textRect.anchorMin = new Vector2(0f, 1f);
+            textRect.anchorMax = new Vector2(1f, 1f);
+            textRect.pivot = new Vector2(0f, 1f);
             textRect.offsetMin = Vector2.zero;
             textRect.offsetMax = Vector2.zero;
 
