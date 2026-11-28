@@ -1,6 +1,5 @@
 using Archipelago.MultiClient.Net;
 using Archipelago.MultiClient.Net.MessageLog.Messages;
-using Il2CppScheduleOne;
 using Il2CppScheduleOne.DevUtilities;
 using Il2CppScheduleOne.UI.Phone;
 using MelonLoader;
@@ -20,7 +19,10 @@ namespace Narcopelago
     /// only typable while the phone is open; press Enter in the field to send
     /// (anything works, including Archipelago commands like !hint - their
     /// results are logged here too). The log also shows item sends (unlocks,
-    /// hints) and command results as they come in.
+    /// hints) and command results as they come in. No input lock is taken:
+    /// with the phone open the game already locks gameplay, and leaving
+    /// GameInput.IsTyping alone keeps the phone's own Esc (back) and Tab
+    /// (close phone) hotkeys working while typing.
     /// </summary>
     public static class NarcopelagoChat
     {
@@ -75,16 +77,6 @@ namespace Narcopelago
         private static bool _wasPhoneOpen = false;
 
         /// <summary>
-        /// Whether we currently hold the GameInput.IsTyping lock.
-        /// </summary>
-        private static bool _typingLockHeld = false;
-
-        /// <summary>
-        /// GameInput.IsTyping value captured before we locked it.
-        /// </summary>
-        private static bool _prevIsTyping = false;
-
-        /// <summary>
         /// Frame counter used to throttle chat UI creation retries.
         /// </summary>
         private static int _uiRetryFrames = 0;
@@ -106,7 +98,6 @@ namespace Narcopelago
         {
             _inGameScene = inGame;
             _wasPhoneOpen = false;
-            ReleaseTypingLock();
 
             if (!inGame && _inputField != null)
                 _inputField.DeactivateInputField();
@@ -247,13 +238,11 @@ namespace Narcopelago
             if (phoneOpen)
             {
                 FocusInput();
-                HoldTypingLock();
             }
             else
             {
                 if (_inputField != null)
                     _inputField.DeactivateInputField();
-                ReleaseTypingLock();
             }
         }
 
@@ -285,36 +274,6 @@ namespace Narcopelago
 
             _inputField.ActivateInputField();
             _inputField.Select();
-        }
-
-        /// <summary>
-        /// Sets the game's own GameInput.IsTyping flag so keystrokes in the chat
-        /// field are not also treated as gameplay buttons by the game.
-        /// </summary>
-        private static void HoldTypingLock()
-        {
-            if (_typingLockHeld)
-                return;
-
-            _typingLockHeld = true;
-            try
-            {
-                _prevIsTyping = GameInput.IsTyping;
-                GameInput.IsTyping = true;
-            }
-            catch { }
-        }
-
-        /// <summary>
-        /// Releases the GameInput.IsTyping lock taken by HoldTypingLock.
-        /// </summary>
-        private static void ReleaseTypingLock()
-        {
-            if (!_typingLockHeld)
-                return;
-
-            _typingLockHeld = false;
-            try { GameInput.IsTyping = _prevIsTyping; } catch { }
         }
 
         /// <summary>
