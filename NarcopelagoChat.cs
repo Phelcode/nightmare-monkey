@@ -95,9 +95,20 @@ namespace Narcopelago
         private const float CONTENT_WIDTH = 360f;
 
         /// <summary>
+        /// Pixels scrolled per unit of mouse wheel delta.
+        /// </summary>
+        private const float WHEEL_SCROLL_SPEED = 45f;
+
+        /// <summary>
         /// The chat message input field (only typable while the phone is open).
         /// </summary>
         private static InputField _inputField = null;
+
+        /// <summary>
+        /// Background image of the input field - the only chat graphic allowed to
+        /// capture raycasts, and only while the chat input is active.
+        /// </summary>
+        private static Image _inputBg = null;
 
         /// <summary>
         /// Phone open state from the previous frame, used to detect phone open/close.
@@ -254,16 +265,33 @@ namespace Narcopelago
                 _scrollRect.enabled = _wasPhoneOpen;
 
             // Hard-lock the content horizontally: horizontal scrolling is disabled
-            // on the ScrollRect, so force the x position back every frame in case
+            // on the ScrollRect, so force the left edge back every frame in case
             // anything else moved it (the log must never scroll sideways).
-            if (_contentRect != null && _viewportRect != null)
+            ClampContentX();
+
+            // Only the input field may capture clicks, and only while the phone is
+            // open (chat typable) - every other chat graphic passes clicks through
+            // to the game, so the panel never blocks the phone UI (e.g. inventory).
+            if (_inputBg != null)
+                _inputBg.raycastTarget = _chatInputActive;
+
+            // Manual wheel scrolling: the viewport doesn't raycast (so clicks pass
+            // through), which means the ScrollRect never sees wheel events - so
+            // handle them here. Only while the phone is open and the cursor is over
+            // the log, so the wheel isn't stolen from gameplay.
+            if (_wasPhoneOpen && _contentRect != null && _viewportRect != null)
             {
-                float x = 4f + ContentWidth() * 0.5f;
-                Vector2 p = _contentRect.anchoredPosition;
-                if (Mathf.Abs(p.x - x) > 0.01f)
+                float wheel = Input.GetAxis("Mouse ScrollWheel");
+                if (Mathf.Abs(wheel) > 0.0001f &&
+                    RectTransformUtility.RectangleContainsScreenPoint(_viewportRect, Input.mousePosition))
                 {
-                    p.x = x;
+                    float viewH = _viewportRect.rect.height;
+                    float maxY = Mathf.Max(0f, _contentRect.rect.height - viewH);
+                    Vector2 p = _contentRect.anchoredPosition;
+                    p.y = Mathf.Clamp(p.y - wheel * WHEEL_SCROLL_SPEED, 0f, maxY); // wheel up = older, down = newer
                     _contentRect.anchoredPosition = p;
+                    _stickToBottom = p.y >= maxY - 0.01f;
+                    _pinToBottomPending = false;
                 }
             }
 
@@ -649,11 +677,8 @@ namespace Narcopelago
                 float contentHeight = Mathf.Max(viewportHeight, preferred + 4f);
                 _contentRect.sizeDelta = new Vector2(w, contentHeight);
 
-                Vector2 p = _contentRect.anchoredPosition;
-                p.x = 4f + w * 0.5f; // keep the content clear of the scrollbar on the right
-                _contentRect.anchoredPosition = p;
-
                 Canvas.ForceUpdateCanvases();
+                ClampContentX(); // keep the content clear of the scrollbar on the right
                 if (_stickToBottom)
                 {
                     PinContentToBottom();
@@ -695,16 +720,51 @@ namespace Narcopelago
 
         /// <summary>
         /// Moves the scroll content so its bottom edge aligns with the viewport
-        /// bottom, i.e. the newest chat lines are the ones visible.
+        /// bottom, i.e. the newest chat lines are the ones visible. Works as a
+        /// positional delta measured in viewport space, so it doesn't depend on
+        /// the content's anchor/pivot configuration.
         /// </summary>
         private static void PinContentToBottom()
         {
             if (_contentRect == null || _viewportRect == null)
                 return;
-            float y = Mathf.Max(0f, _contentRect.rect.height - _viewportRect.rect.height);
-            Vector2 p = _contentRect.anchoredPosition;
-            p.y = y;
-            _contentRect.anchoredPosition = p;
+            float viewH = _viewportRect.rect.height;
+            float contentH = _contentRect.rect.height;
+            Vector3[] corners = new Vector3[4];
+            _contentRect.GetWorldCorners(corners);
+            // corner[0] is the bottom-left; express it relative to the viewport bottom
+            float bottom = _viewportRect.InverseTransformPoint(corners[0]).y + viewH * 0.5f;
+            float want = Mathf.Max(0f, viewH - contentH); // 0 = flush with the viewport bottom
+            float d = want - bottom;
+            if (Mathf.Abs(d) > 0.01f)
+            {
+                Vector2 p = _contentRect.anchoredPosition;
+                p.y += d;
+                _contentRect.anchoredPosition = p;
+            }
+        }
+
+        /// <summary>
+        /// Forces the content's left edge to sit a few pixels inside the viewport's
+        /// left edge, measured as a positional delta in viewport space (independent
+        /// of anchor/pivot configuration), so the log can never drift sideways.
+        /// </summary>
+        private static void ClampContentX()
+        {
+            if (_contentRect == null || _viewportRect == null)
+                return;
+            float viewW = _viewportRect.rect.width;
+            Vector3[] corners = new Vector3[4];
+            _contentRect.GetWorldCorners(corners);
+            // corner[0] is the bottom-left; express it relative to the viewport left edge
+            float left = _viewportRect.InverseTransformPoint(corners[0]).x + viewW * 0.5f;
+            float d = 4f - left; // 4px margin, clear of the panel edge
+            if (Mathf.Abs(d) > 0.01f)
+            {
+                Vector2 p = _contentRect.anchoredPosition;
+                p.x += d;
+                _contentRect.anchoredPosition = p;
+            }
         }
 
         /// <summary>
@@ -753,6 +813,7 @@ namespace Narcopelago
                     _panel = null;
                     _logText = null;
                     _inputField = null;
+                    _inputBg = null;
                     _scrollRect = null;
                     _viewportRect = null;
                     _contentRect = null;
@@ -814,7 +875,8 @@ namespace Narcopelago
             GameObject viewportGO = new GameObject("ChatLogViewport");
             viewportGO.transform.SetParent(_panel.transform, false);
             Image viewportImg = viewportGO.AddComponent<Image>();
-            viewportImg.color = new Color(0f, 0f, 0f, 0f); // invisible, still raycasts for wheel
+            viewportImg.color = new Color(0f, 0f, 0f, 0f); // invisible
+            viewportImg.raycastTarget = false; // wheel scrolling is handled manually; clicks must pass through
             viewportGO.AddComponent<RectMask2D>();
             _scrollRect = viewportGO.AddComponent<ScrollRect>();
             _viewportRect = viewportGO.GetComponent<RectTransform>();
@@ -863,6 +925,7 @@ namespace Narcopelago
             scrollbarGO.transform.SetParent(_panel.transform, false);
             Image scrollbarBg = scrollbarGO.AddComponent<Image>();
             scrollbarBg.color = new Color(0f, 0f, 0f, 0.3f);
+            scrollbarBg.raycastTarget = false; // indicator only; clicks must pass through
             RectTransform scrollbarRect = scrollbarGO.GetComponent<RectTransform>();
             scrollbarRect.anchorMin = new Vector2(1f, 0f);
             scrollbarRect.anchorMax = new Vector2(1f, 1f);
@@ -873,6 +936,7 @@ namespace Narcopelago
             handleGO.transform.SetParent(scrollbarGO.transform, false);
             Image handleImg = handleGO.AddComponent<Image>();
             handleImg.color = new Color(1f, 1f, 1f, 0.35f);
+            handleImg.raycastTarget = false;
             RectTransform handleRect = handleGO.GetComponent<RectTransform>();
             handleRect.anchorMin = Vector2.zero;
             handleRect.anchorMax = Vector2.one;
@@ -889,6 +953,8 @@ namespace Narcopelago
             inputGO.transform.SetParent(_panel.transform, false);
             Image inputBg = inputGO.AddComponent<Image>();
             inputBg.color = new Color(0.15f, 0.15f, 0.18f, 1f);
+            inputBg.raycastTarget = false; // toggled per-frame: only while the phone is open
+            _inputBg = inputBg;
             _inputField = inputGO.AddComponent<InputField>();
             _inputField.lineType = InputField.LineType.SingleLine;
             RectTransform inputRect = inputGO.GetComponent<RectTransform>();
@@ -906,6 +972,7 @@ namespace Narcopelago
             placeholder.fontSize = 14;
             placeholder.color = new Color(1f, 1f, 1f, 0.4f);
             placeholder.alignment = TextAnchor.MiddleLeft;
+            placeholder.raycastTarget = false;
             RectTransform placeholderRect = placeholder.GetComponent<RectTransform>();
             placeholderRect.anchorMin = Vector2.zero;
             placeholderRect.anchorMax = Vector2.one;
@@ -919,6 +986,7 @@ namespace Narcopelago
             inputText.fontSize = 14;
             inputText.color = Color.white;
             inputText.alignment = TextAnchor.MiddleLeft;
+            inputText.raycastTarget = false;
             RectTransform inputTextRect = inputText.GetComponent<RectTransform>();
             inputTextRect.anchorMin = Vector2.zero;
             inputTextRect.anchorMax = Vector2.one;
