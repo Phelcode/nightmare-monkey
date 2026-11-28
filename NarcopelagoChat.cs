@@ -675,6 +675,16 @@ namespace Narcopelago
                 }
                 _logText.text = sb.ToString();
 
+                // Re-assert the text rect every refresh: stretched across the full
+                // content width (so wrapping matches the measured height), top-left
+                // anchored, growing downward with overflow.
+                RectTransform tr = _logText.rectTransform;
+                tr.anchorMin = new Vector2(0f, 1f);
+                tr.anchorMax = new Vector2(1f, 1f);
+                tr.pivot = new Vector2(0f, 1f);
+                tr.offsetMin = Vector2.zero;
+                tr.offsetMax = Vector2.zero;
+
                 // Set the content width first so the wrap measurement below uses
                 // the exact width the text will actually be rendered at.
                 float w = ContentWidth();
@@ -696,6 +706,11 @@ namespace Narcopelago
                 {
                     PinContentToBottom();
                     _pinToBottomPending = true; // re-asserted next frame, after layout
+                    Rect vr = _viewportRect.rect;
+                    Vector3[] dbgCorners = new Vector3[4];
+                    _contentRect.GetWorldCorners(dbgCorners);
+                    Vector3 bl = _viewportRect.InverseTransformPoint(dbgCorners[0]);
+                    MelonLogger.Msg($"[Chat] dbg: lines={_lines.Count} w={w:F1} viewH={vr.height:F1} pref={preferred:F1} contentH={contentHeight:F1} textRect={_logText.rectTransform.rect} contentRect={_contentRect.rect} viewRect={vr} pos={_contentRect.anchoredPosition} blLocal=({bl.x:F1},{bl.y:F1})");
                 }
             }
             catch (Exception ex)
