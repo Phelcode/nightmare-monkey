@@ -34,11 +34,6 @@ namespace Narcopelago
         private const int MAX_HISTORY = 200;
 
         /// <summary>
-        /// Maximum number of lines rendered in the chat log at once.
-        /// </summary>
-        private const int MAX_VISIBLE_LINES = 8;
-
-        /// <summary>
         /// Maximum incoming messages processed per frame.
         /// </summary>
         private const int MAX_MESSAGES_PER_BATCH = 20;
@@ -64,9 +59,30 @@ namespace Narcopelago
         private static GameObject _panel = null;
 
         /// <summary>
-        /// The chat log text component.
+        /// The chat log text component (lives on the scroll content).
         /// </summary>
         private static Text _logText = null;
+
+        /// <summary>
+        /// The scroll rect wrapping the chat log.
+        /// </summary>
+        private static ScrollRect _scrollRect = null;
+
+        /// <summary>
+        /// The scroll viewport rect.
+        /// </summary>
+        private static RectTransform _viewportRect = null;
+
+        /// <summary>
+        /// The scroll content rect (sized to fit the log text).
+        /// </summary>
+        private static RectTransform _contentRect = null;
+
+        /// <summary>
+        /// Whether the log sticks to the newest message at the bottom.
+        /// Turns off when the user scrolls up.
+        /// </summary>
+        private static bool _stickToBottom = true;
 
         /// <summary>
         /// The chat message input field (only typable while the phone is open).
@@ -560,23 +576,39 @@ namespace Narcopelago
         }
 
         /// <summary>
-        /// Re-renders the chat log from history (shows the most recent lines).
+        /// Re-renders the whole chat history into the scrollable log and keeps
+        /// the view pinned to the bottom unless the user scrolled up.
         /// </summary>
         private static void RefreshLog()
         {
-            if (_logText == null)
+            if (_logText == null || _contentRect == null || _scrollRect == null || _viewportRect == null)
                 return;
 
-            int start = Math.Max(0, _lines.Count - MAX_VISIBLE_LINES);
             StringBuilder sb = new StringBuilder();
-            for (int i = start; i < _lines.Count; i++)
+            for (int i = 0; i < _lines.Count; i++)
             {
                 if (sb.Length > 0)
                     sb.Append('\n');
                 sb.Append(_lines[i]);
             }
-
             _logText.text = sb.ToString();
+
+            Canvas.ForceUpdateCanvases();
+            float viewportHeight = _viewportRect.rect.height;
+            float contentHeight = Mathf.Max(viewportHeight, _logText.preferredHeight + 4f);
+            _contentRect.sizeDelta = new Vector2(_contentRect.sizeDelta.x, contentHeight);
+
+            Canvas.ForceUpdateCanvases();
+            if (_stickToBottom)
+                _scrollRect.verticalNormalizedPosition = 0f;
+        }
+
+        /// <summary>
+        /// Tracks whether the user has scrolled away from the bottom of the log.
+        /// </summary>
+        private static void OnScrollChanged(Vector2 pos)
+        {
+            _stickToBottom = pos.y <= 0.01f;
         }
 
         /// <summary>
@@ -611,6 +643,7 @@ namespace Narcopelago
                 }
 
                 BuildChatPanel(_root.transform);
+                RefreshLog();
 
                 _root.SetActive(_inGameScene);
                 MelonLogger.Msg("[Chat] Chat UI created");
@@ -666,22 +699,77 @@ namespace Narcopelago
             titleRect.offsetMin = new Vector2(10f, -28f);
             titleRect.offsetMax = new Vector2(-10f, -4f);
 
-            GameObject logGO = new GameObject("ChatLog");
-            logGO.transform.SetParent(_panel.transform, false);
-            _logText = logGO.AddComponent<Text>();
+            // Scrollable log: viewport (RectMask2D + ScrollRect) containing the
+            // content Text; scrollbar along the right edge of the log area.
+            GameObject viewportGO = new GameObject("ChatLogViewport");
+            viewportGO.transform.SetParent(_panel.transform, false);
+            Image viewportImg = viewportGO.AddComponent<Image>();
+            viewportImg.color = new Color(0f, 0f, 0f, 0f); // invisible, still raycasts for wheel
+            viewportGO.AddComponent<RectMask2D>();
+            _scrollRect = viewportGO.AddComponent<ScrollRect>();
+            _viewportRect = viewportGO.GetComponent<RectTransform>();
+            _viewportRect.anchorMin = new Vector2(0f, 0f);
+            _viewportRect.anchorMax = new Vector2(1f, 1f);
+            _viewportRect.offsetMin = new Vector2(10f, 40f);
+            _viewportRect.offsetMax = new Vector2(-10f, -32f);
+
+            GameObject contentGO = new GameObject("ChatLogContent");
+            contentGO.transform.SetParent(viewportGO.transform, false);
+            _contentRect = contentGO.GetComponent<RectTransform>();
+            _contentRect.anchorMin = new Vector2(0f, 1f);
+            _contentRect.anchorMax = new Vector2(1f, 1f);
+            _contentRect.pivot = new Vector2(0.5f, 1f);
+            _contentRect.offsetMin = new Vector2(0f, 0f);
+            _contentRect.offsetMax = new Vector2(-20f, 0f); // leave room for the scrollbar
+            _contentRect.anchoredPosition = new Vector2(0f, 0f);
+
+            _logText = contentGO.AddComponent<Text>();
             _logText.font = Resources.GetBuiltinResource<Font>("Arial.ttf");
             _logText.fontSize = 14;
             _logText.alignment = TextAnchor.UpperLeft;
             _logText.color = Color.white;
             _logText.horizontalOverflow = HorizontalWrapMode.Wrap;
-            _logText.verticalOverflow = VerticalWrapMode.Truncate;
+            _logText.verticalOverflow = VerticalWrapMode.Overflow;
             _logText.supportRichText = false;
             _logText.raycastTarget = false;
-            RectTransform logRect = _logText.GetComponent<RectTransform>();
-            logRect.anchorMin = new Vector2(0f, 0f);
-            logRect.anchorMax = new Vector2(1f, 1f);
-            logRect.offsetMin = new Vector2(10f, 40f);
-            logRect.offsetMax = new Vector2(-10f, -32f);
+            RectTransform textRect = _logText.GetComponent<RectTransform>();
+            textRect.anchorMin = Vector2.zero;
+            textRect.anchorMax = Vector2.one;
+            textRect.offsetMin = Vector2.zero;
+            textRect.offsetMax = Vector2.zero;
+
+            _scrollRect.content = _contentRect;
+            _scrollRect.viewport = _viewportRect;
+            _scrollRect.horizontal = false;
+            _scrollRect.vertical = true;
+            _scrollRect.movementType = ScrollRect.MovementType.Clamped;
+            _scrollRect.onValueChanged.AddListener((UnityAction<Vector2>)OnScrollChanged);
+
+            GameObject scrollbarGO = new GameObject("ChatScrollbar");
+            scrollbarGO.transform.SetParent(_panel.transform, false);
+            Image scrollbarBg = scrollbarGO.AddComponent<Image>();
+            scrollbarBg.color = new Color(0f, 0f, 0f, 0.3f);
+            RectTransform scrollbarRect = scrollbarGO.GetComponent<RectTransform>();
+            scrollbarRect.anchorMin = new Vector2(1f, 0f);
+            scrollbarRect.anchorMax = new Vector2(1f, 1f);
+            scrollbarRect.offsetMin = new Vector2(-18f, 40f);
+            scrollbarRect.offsetMax = new Vector2(-10f, -32f);
+
+            GameObject handleGO = new GameObject("Handle");
+            handleGO.transform.SetParent(scrollbarGO.transform, false);
+            Image handleImg = handleGO.AddComponent<Image>();
+            handleImg.color = new Color(1f, 1f, 1f, 0.35f);
+            RectTransform handleRect = handleGO.GetComponent<RectTransform>();
+            handleRect.anchorMin = Vector2.zero;
+            handleRect.anchorMax = Vector2.one;
+            handleRect.offsetMin = Vector2.zero;
+            handleRect.offsetMax = Vector2.zero;
+
+            Scrollbar scrollbar = scrollbarGO.AddComponent<Scrollbar>();
+            scrollbar.handleRect = handleRect;
+            scrollbar.targetGraphic = handleImg;
+            scrollbar.direction = Scrollbar.Direction.BottomToTop;
+            _scrollRect.verticalScrollbar = scrollbar;
 
             GameObject inputGO = new GameObject("ChatInput");
             inputGO.transform.SetParent(_panel.transform, false);
