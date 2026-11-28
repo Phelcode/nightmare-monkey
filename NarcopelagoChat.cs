@@ -79,6 +79,11 @@ namespace Narcopelago
         private static bool _wasPhoneOpen = false;
 
         /// <summary>
+        /// Pause (escape) menu open state from the previous frame.
+        /// </summary>
+        private static bool _wasPauseMenuOpen = false;
+
+        /// <summary>
         /// Whether the chat input is active (phone opened while chat visible).
         /// </summary>
         private static bool _chatInputActive = false;
@@ -115,6 +120,7 @@ namespace Narcopelago
         {
             _inGameScene = inGame;
             _wasPhoneOpen = false;
+            _wasPauseMenuOpen = false;
             _chatInputActive = false;
             ReleaseTypingLock();
 
@@ -202,6 +208,7 @@ namespace Narcopelago
                 RefreshLog();
             }
 
+            UpdatePauseMenuHandling();
             UpdateInputFocus();
             UpdateTypingLock();
 
@@ -293,9 +300,54 @@ namespace Narcopelago
         /// The chat input is only typable while the phone is open: focus the
         /// field when the phone opens and release it when the phone closes.
         /// </summary>
+        /// <summary>
+        /// While the escape/pause menu is up, close the chat window (hide the
+        /// panel and release the input) so it cannot block menu clicks.
+        /// </summary>
+        private static void UpdatePauseMenuHandling()
+        {
+            bool pauseOpen = IsPauseMenuOpen();
+            if (pauseOpen == _wasPauseMenuOpen)
+                return;
+
+            _wasPauseMenuOpen = pauseOpen;
+
+            if (pauseOpen)
+            {
+                _chatInputActive = false;
+                ReleaseTypingLock();
+                if (_inputField != null)
+                    _inputField.DeactivateInputField();
+                if (_panel != null)
+                    _panel.SetActive(false);
+            }
+            else if (_panel != null)
+            {
+                _panel.SetActive(true);
+            }
+        }
+
+        /// <summary>
+        /// Checks whether the escape/pause menu is currently open.
+        /// </summary>
+        private static bool IsPauseMenuOpen()
+        {
+            try
+            {
+                if (Singleton<Il2CppScheduleOne.UI.PauseMenu>.InstanceExists)
+                {
+                    var pauseMenu = Singleton<Il2CppScheduleOne.UI.PauseMenu>.Instance;
+                    return pauseMenu != null && pauseMenu.IsPaused;
+                }
+            }
+            catch { }
+
+            return false;
+        }
+
         private static void UpdateInputFocus()
         {
-            bool phoneOpen = IsPhoneOpen();
+            bool phoneOpen = IsPhoneOpen() && !IsPauseMenuOpen();
             if (phoneOpen == _wasPhoneOpen)
                 return;
 
@@ -580,6 +632,7 @@ namespace Narcopelago
 
             Image bg = _panel.AddComponent<Image>();
             bg.color = new Color(0.08f, 0.08f, 0.1f, 0.85f);
+            bg.raycastTarget = false; // let clicks pass through the panel
 
             RectTransform panelRect = _panel.GetComponent<RectTransform>();
             panelRect.anchorMin = new Vector2(0f, 0f);
@@ -597,6 +650,7 @@ namespace Narcopelago
             title.fontStyle = FontStyle.Bold;
             title.alignment = TextAnchor.MiddleLeft;
             title.color = new Color(0.4f, 0.8f, 1f);
+            title.raycastTarget = false;
             RectTransform titleRect = title.GetComponent<RectTransform>();
             titleRect.anchorMin = new Vector2(0f, 1f);
             titleRect.anchorMax = new Vector2(1f, 1f);
@@ -614,6 +668,7 @@ namespace Narcopelago
             _logText.horizontalOverflow = HorizontalWrapMode.Wrap;
             _logText.verticalOverflow = VerticalWrapMode.Truncate;
             _logText.supportRichText = false;
+            _logText.raycastTarget = false;
             RectTransform logRect = _logText.GetComponent<RectTransform>();
             logRect.anchorMin = new Vector2(0f, 0f);
             logRect.anchorMax = new Vector2(1f, 1f);
