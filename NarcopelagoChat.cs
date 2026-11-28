@@ -1,5 +1,6 @@
 using Archipelago.MultiClient.Net;
 using Archipelago.MultiClient.Net.MessageLog.Messages;
+using Il2CppScheduleOne;
 using Il2CppScheduleOne.Cutscenes;
 using Il2CppScheduleOne.DevUtilities;
 using Il2CppScheduleOne.PlayerScripts;
@@ -49,6 +50,26 @@ namespace Narcopelago
         /// Frame counter for the throttled cutscene scan.
         /// </summary>
         private static int _cutsceneCheckCounter = 0;
+
+        /// <summary>
+        /// Whether we currently hold the gameplay input lock (chat window open).
+        /// </summary>
+        private static bool _inputLocked = false;
+
+        /// <summary>
+        /// GameInput.IsTyping value captured before we locked it.
+        /// </summary>
+        private static bool _prevIsTyping = false;
+
+        /// <summary>
+        /// PlayerMovement.CanMove value captured before we locked it.
+        /// </summary>
+        private static bool _prevCanMove = true;
+
+        /// <summary>
+        /// PlayerMovement.CanJump value captured before we locked it.
+        /// </summary>
+        private static bool _prevCanJump = true;
 
         /// <summary>
         /// Tracks if we're in a game scene.
@@ -410,6 +431,7 @@ namespace Narcopelago
                 _hint.SetActive(false);
             RefreshLog();
             FocusInput();
+            LockGameInput();
             MelonLogger.Msg("[Chat] Chat window opened");
         }
 
@@ -423,6 +445,83 @@ namespace Narcopelago
                 _panel.SetActive(false);
             if (_inputField != null)
                 _inputField.DeactivateInputField();
+            UnlockGameInput();
+        }
+
+        /// <summary>
+        /// Locks gameplay input while the chat window is open so keystrokes go
+        /// to the chat field instead of the game (jump, movement, etc.).
+        /// Sets the game's own GameInput.IsTyping flag (which the game already
+        /// checks for buttons and movement axes) and disables move/jump/look.
+        /// </summary>
+        private static void LockGameInput()
+        {
+            if (_inputLocked)
+                return;
+            _inputLocked = true;
+
+            try
+            {
+                _prevIsTyping = GameInput.IsTyping;
+                GameInput.IsTyping = true;
+            }
+            catch { }
+
+            try
+            {
+                if (PlayerSingleton<PlayerMovement>.InstanceExists)
+                {
+                    var movement = PlayerSingleton<PlayerMovement>.Instance;
+                    if (movement != null)
+                    {
+                        _prevCanMove = movement.CanMove;
+                        _prevCanJump = movement.CanJump;
+                        movement.CanMove = false;
+                        movement.CanJump = false;
+                    }
+                }
+            }
+            catch { }
+
+            try
+            {
+                if (PlayerSingleton<PlayerCamera>.InstanceExists)
+                    PlayerSingleton<PlayerCamera>.Instance?.SetCanLook(false);
+            }
+            catch { }
+        }
+
+        /// <summary>
+        /// Releases the gameplay input lock taken by LockGameInput.
+        /// </summary>
+        private static void UnlockGameInput()
+        {
+            if (!_inputLocked)
+                return;
+            _inputLocked = false;
+
+            try { GameInput.IsTyping = _prevIsTyping; } catch { }
+
+            try
+            {
+                if (PlayerSingleton<PlayerMovement>.InstanceExists)
+                {
+                    var movement = PlayerSingleton<PlayerMovement>.Instance;
+                    if (movement != null)
+                    {
+                        movement.CanMove = _prevCanMove;
+                        movement.CanJump = _prevCanJump;
+                    }
+                }
+            }
+            catch { }
+
+            try
+            {
+                if (PlayerSingleton<PlayerCamera>.InstanceExists)
+                    PlayerSingleton<PlayerCamera>.Instance?.SetCanLook(true);
+            }
+            catch { }
         }
 
         /// <summary>
