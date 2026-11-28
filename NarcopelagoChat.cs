@@ -675,16 +675,6 @@ namespace Narcopelago
                 }
                 _logText.text = sb.ToString();
 
-                // Re-assert the text rect every refresh: stretched across the full
-                // content width (so wrapping matches the measured height), top-left
-                // anchored, growing downward with overflow.
-                RectTransform tr = _logText.rectTransform;
-                tr.anchorMin = new Vector2(0f, 1f);
-                tr.anchorMax = new Vector2(1f, 1f);
-                tr.pivot = new Vector2(0f, 1f);
-                tr.offsetMin = Vector2.zero;
-                tr.offsetMax = Vector2.zero;
-
                 // Set the content width first so the wrap measurement below uses
                 // the exact width the text will actually be rendered at.
                 float w = ContentWidth();
@@ -926,7 +916,14 @@ namespace Narcopelago
             _contentRect.sizeDelta = new Vector2(CONTENT_WIDTH, 0f);
             _contentRect.anchoredPosition = new Vector2(190f, 0f); // centered in the 380px viewport, clear of the scrollbar
 
-            _logText = contentGO.AddComponent<Text>();
+            // The log text lives on its OWN child GameObject of the content - if the
+            // Text were on the content GameObject itself, configuring the text rect
+            // would reconfigure the content rect (same RectTransform) and break the
+            // fixed content width. Text stretches across the full content width (so
+            // wrapping matches the measured height), top-left anchored, overflow down.
+            GameObject logTextGO = new GameObject("ChatLogText");
+            logTextGO.transform.SetParent(contentGO.transform, false);
+            _logText = logTextGO.AddComponent<Text>();
             _logText.font = Resources.GetBuiltinResource<Font>("Arial.ttf");
             _logText.fontSize = 14;
             _logText.alignment = TextAnchor.UpperLeft;
@@ -935,9 +932,7 @@ namespace Narcopelago
             _logText.verticalOverflow = VerticalWrapMode.Overflow;
             _logText.supportRichText = false;
             _logText.raycastTarget = false;
-            // Text stretches across the full content width (so wrapping matches the
-            // measured height) and grows downward from the top with overflow.
-            RectTransform textRect = _logText.GetComponent<RectTransform>();
+            RectTransform textRect = logTextGO.GetComponent<RectTransform>();
             textRect.anchorMin = new Vector2(0f, 1f);
             textRect.anchorMax = new Vector2(1f, 1f);
             textRect.pivot = new Vector2(0f, 1f);
