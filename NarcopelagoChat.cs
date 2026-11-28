@@ -228,6 +228,11 @@ namespace Narcopelago
             UpdateInputFocus();
             UpdateTypingLock();
 
+            // Only let the chat log scroll while the phone is open - otherwise
+            // movement keys (A/D) scroll the log while playing.
+            if (_scrollRect != null)
+                _scrollRect.enabled = _wasPhoneOpen;
+
             bool enterDown = Input.GetKeyDown(KeyCode.Return) || Input.GetKeyDown(KeyCode.KeypadEnter);
             bool escapeDown = Input.GetKeyDown(KeyCode.Escape);
             bool tabDown = Input.GetKeyDown(KeyCode.Tab);
@@ -605,7 +610,10 @@ namespace Narcopelago
 
                 Canvas.ForceUpdateCanvases();
                 if (_stickToBottom)
-                    _scrollRect.verticalNormalizedPosition = 0f;
+                {
+                    _scrollRect.verticalNormalizedPosition = 0f; // 0 = bottom (newest)
+                    Canvas.ForceUpdateCanvases();
+                }
             }
             catch (Exception ex)
             {
@@ -615,10 +623,16 @@ namespace Narcopelago
 
         /// <summary>
         /// Tracks whether the user has scrolled away from the bottom of the log.
+        /// Only meaningful while the content overflows the viewport; when it fits,
+        /// normalizedPosition clamps to the top and must not clear the stick flag.
         /// </summary>
         private static void OnScrollChanged(Vector2 pos)
         {
-            _stickToBottom = pos.y <= 0.01f;
+            if (_contentRect != null && _viewportRect != null &&
+                _contentRect.rect.height > _viewportRect.rect.height + 1f)
+            {
+                _stickToBottom = pos.y <= 0.01f;
+            }
         }
 
         /// <summary>
