@@ -416,8 +416,7 @@ namespace Narcopelago
         {
             try
             {
-                var action = new ExitAction();
-                action.exitType = ExitType.Escape;
+                var action = new ExitAction(ExitType.Primary);
 
                 var listeners = GameInput.exitListeners;
                 for (int i = listeners.Count - 1; i >= 0; i--)
