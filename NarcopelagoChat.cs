@@ -685,7 +685,6 @@ namespace Narcopelago
                 {
                     PinContentToBottom();
                     _pinToBottomPending = true; // re-asserted next frame, after layout
-                    MelonLogger.Msg($"[Chat] dbg: lines={_lines.Count} w={w:F1} viewH={_viewportRect.rect.height:F1} pref={preferred:F1} contentH={contentHeight:F1} textRect={_logText.rectTransform.rect} contentRect={_contentRect.rect} pos={_contentRect.anchoredPosition}");
                 }
             }
             catch (Exception ex)
