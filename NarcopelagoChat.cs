@@ -40,6 +40,17 @@ namespace Narcopelago
         private const int MAX_MESSAGES_PER_BATCH = 20;
 
         /// <summary>
+        /// How often (in frames) the cutscene scan runs. FindObjectsOfType is
+        /// expensive, so it is throttled instead of running every frame.
+        /// </summary>
+        private const int CUTSCENE_CHECK_INTERVAL_FRAMES = 15;
+
+        /// <summary>
+        /// Frame counter for the throttled cutscene scan.
+        /// </summary>
+        private static int _cutsceneCheckCounter = 0;
+
+        /// <summary>
         /// Tracks if we're in a game scene.
         /// </summary>
         private static bool _inGameScene = false;
@@ -357,21 +368,21 @@ namespace Narcopelago
                 if (Singleton<TaskManager>.InstanceExists)
                 {
                     var taskManager = Singleton<TaskManager>.Instance;
-                    if (taskManager != null && taskManager.currentTask != null)
+                    if (taskManager != null && taskManager.IsTaskActive)
                         return true;
                 }
             }
             catch { }
 
-            try
+            if (_cutsceneCheckCounter++ >= CUTSCENE_CHECK_INTERVAL_FRAMES)
             {
-                if (Singleton<CutsceneManager>.InstanceExists)
+                _cutsceneCheckCounter = 0;
+                try
                 {
-                    var cutsceneManager = Singleton<CutsceneManager>.Instance;
-                    var cutscenes = cutsceneManager != null ? cutsceneManager.Cutscenes : null;
+                    var cutscenes = UnityEngine.Object.FindObjectsOfType<Cutscene>();
                     if (cutscenes != null)
                     {
-                        for (int i = 0; i < cutscenes.Count; i++)
+                        for (int i = 0; i < cutscenes.Length; i++)
                         {
                             var cutscene = cutscenes[i];
                             if (cutscene != null && cutscene.IsPlaying)
@@ -379,8 +390,8 @@ namespace Narcopelago
                         }
                     }
                 }
+                catch { }
             }
-            catch { }
 
             return false;
         }
