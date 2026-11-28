@@ -2,7 +2,6 @@ using Archipelago.MultiClient.Net;
 using Archipelago.MultiClient.Net.MessageLog.Messages;
 using Il2CppScheduleOne;
 using Il2CppScheduleOne.DevUtilities;
-using Il2CppScheduleOne.UI;
 using Il2CppScheduleOne.UI.Phone;
 using MelonLoader;
 using System;
@@ -381,11 +380,11 @@ namespace Narcopelago
         {
             try
             {
-                if (Singleton<GameplayMenu>.InstanceExists)
+                if (Singleton<Il2CppScheduleOne.UI.GameplayMenu>.InstanceExists)
                 {
-                    var menu = Singleton<GameplayMenu>.Instance;
+                    var menu = Singleton<Il2CppScheduleOne.UI.GameplayMenu>.Instance;
                     if (menu != null && menu.IsOpen)
-                        menu.SetIsOpen(false);
+                        menu.Close();
                 }
             }
             catch (Exception ex)
