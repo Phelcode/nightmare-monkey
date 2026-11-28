@@ -17,7 +17,10 @@ namespace Narcopelago
     /// <summary>
     /// In-game chat window connected to the Archipelago room chat.
     /// The window is always visible while in a game scene. The input field is
-    /// only typable while the phone is open; press Enter in the field to send.
+    /// only typable while the phone is open; press Enter in the field to send
+    /// (anything works, including Archipelago commands like !hint - their
+    /// results are logged here too). The log also shows item sends (unlocks,
+    /// hints) and command results as they come in.
     /// </summary>
     public static class NarcopelagoChat
     {
@@ -316,7 +319,8 @@ namespace Narcopelago
 
         /// <summary>
         /// Called when any Archipelago log message is received (background thread).
-        /// Queues chat messages for display in the chat window.
+        /// Queues chat, item send (unlocks/hints), server chat and command result
+        /// messages for display in the chat window.
         /// </summary>
         private static void OnArchipelagoMessageReceived(LogMessage message)
         {
@@ -341,13 +345,51 @@ namespace Narcopelago
                 }
                 else if (message is ServerChatLogMessage serverChat)
                 {
-                    if (!string.IsNullOrEmpty(serverChat.Message))
+                    string text = GetMessageText(serverChat);
+                    if (!string.IsNullOrEmpty(text))
+                        _incomingQueue.Enqueue(text);
+                    else if (!string.IsNullOrEmpty(serverChat.Message))
                         _incomingQueue.Enqueue(serverChat.Message);
+                }
+                else if (message is ItemSendLogMessage itemSend)
+                {
+                    // Item sends cover unlocks and hints (HintItemSendLogMessage
+                    // and ItemCheatLogMessage derive from ItemSendLogMessage).
+                    string text = GetMessageText(itemSend);
+                    if (!string.IsNullOrEmpty(text))
+                        _incomingQueue.Enqueue(text);
+                }
+                else if (message is CommandResultLogMessage || message is AdminCommandResultLogMessage)
+                {
+                    // Results of Archipelago commands (e.g. !hint, !missing).
+                    string text = GetMessageText(message);
+                    if (!string.IsNullOrEmpty(text))
+                        _incomingQueue.Enqueue(text);
                 }
             }
             catch (Exception ex)
             {
                 MelonLogger.Error($"[Chat] Error processing chat message: {ex.Message}");
+            }
+        }
+
+        /// <summary>
+        /// Converts a LogMessage to its readable text by joining its parts.
+        /// </summary>
+        private static string GetMessageText(LogMessage message)
+        {
+            try
+            {
+                StringBuilder sb = new StringBuilder();
+                foreach (var part in message.Parts)
+                {
+                    sb.Append(part.Text);
+                }
+                return sb.ToString();
+            }
+            catch
+            {
+                return message?.ToString() ?? "";
             }
         }
 
@@ -488,7 +530,7 @@ namespace Narcopelago
             GameObject placeholderGO = new GameObject("Placeholder");
             placeholderGO.transform.SetParent(inputGO.transform, false);
             Text placeholder = placeholderGO.AddComponent<Text>();
-            placeholder.text = "Open your phone to type (Enter to send)";
+            placeholder.text = "Open your phone to type - Enter sends (e.g. !hint)";
             placeholder.font = Resources.GetBuiltinResource<Font>("Arial.ttf");
             placeholder.fontSize = 14;
             placeholder.color = new Color(1f, 1f, 1f, 0.4f);
