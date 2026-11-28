@@ -405,18 +405,27 @@ namespace Narcopelago
         }
 
         /// <summary>
-        /// Forwards an Escape keypress to the phone: closes the active phone app
-        /// (back), or the phone itself when no app is open.
+        /// Forwards an Escape keypress through the game's own exit-listener chain
+        /// (the same dispatch GameInput performs when not typing, which is blocked
+        /// while we hold IsTyping). The phone's listeners consume the action to go
+        /// back one level (close the open app) and mark it used, so the phone
+        /// itself only closes when no app consumed it - exactly one level per
+        /// Escape press, like vanilla.
         /// </summary>
         private static void ForwardEscapeToPhone()
         {
             try
             {
-                var phone = PlayerSingleton<Phone>.InstanceExists ? PlayerSingleton<Phone>.Instance : null;
-                if (phone != null && Phone.ActiveApp != null)
-                    phone.RequestCloseApp();
-                else
-                    ClosePhone();
+                var action = new ExitAction();
+                action.exitType = ExitType.Escape;
+
+                var listeners = GameInput.exitListeners;
+                for (int i = listeners.Count - 1; i >= 0; i--)
+                {
+                    var listener = listeners[i];
+                    if (listener != null && listener.listenerFunction != null)
+                        listener.listenerFunction.Invoke(action);
+                }
             }
             catch (Exception ex)
             {
