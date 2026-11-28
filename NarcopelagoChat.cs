@@ -285,12 +285,25 @@ namespace Narcopelago
                 if (Mathf.Abs(wheel) > 0.0001f &&
                     RectTransformUtility.RectangleContainsScreenPoint(_viewportRect, Input.mousePosition))
                 {
-                    float viewH = _viewportRect.rect.height;
-                    float maxY = Mathf.Max(0f, _contentRect.rect.height - viewH);
-                    Vector2 p = _contentRect.anchoredPosition;
-                    p.y = Mathf.Clamp(p.y - wheel * WHEEL_SCROLL_SPEED, 0f, maxY); // wheel up = older, down = newer
-                    _contentRect.anchoredPosition = p;
-                    _stickToBottom = p.y >= maxY - 0.01f;
+                    // Work in "bottom coordinate" space (content bottom relative to the
+                    // viewport's own rect): 0 = newest visible at the bottom, negative =
+                    // scrolled up towards the oldest. Delta-based, so pivot-agnostic.
+                    Rect vr = _viewportRect.rect;
+                    float contentH = _contentRect.rect.height;
+                    Vector3[] corners = new Vector3[4];
+                    _contentRect.GetWorldCorners(corners);
+                    float bottom = _viewportRect.InverseTransformPoint(corners[0]).y - vr.min.y;
+                    float hi = Mathf.Max(0f, vr.height - contentH); // bottom-pinned (newest)
+                    float lo = Mathf.Min(0f, vr.height - contentH); // top-aligned (oldest)
+                    float want = Mathf.Clamp(bottom - wheel * WHEEL_SCROLL_SPEED, lo, hi); // wheel up = older
+                    float d = want - bottom;
+                    if (Mathf.Abs(d) > 0.01f)
+                    {
+                        Vector2 p = _contentRect.anchoredPosition;
+                        p.y += d;
+                        _contentRect.anchoredPosition = p;
+                    }
+                    _stickToBottom = want >= hi - 0.01f;
                     _pinToBottomPending = false;
                 }
             }
@@ -728,13 +741,14 @@ namespace Narcopelago
         {
             if (_contentRect == null || _viewportRect == null)
                 return;
-            float viewH = _viewportRect.rect.height;
+            Rect vr = _viewportRect.rect;
             float contentH = _contentRect.rect.height;
             Vector3[] corners = new Vector3[4];
             _contentRect.GetWorldCorners(corners);
-            // corner[0] is the bottom-left; express it relative to the viewport bottom
-            float bottom = _viewportRect.InverseTransformPoint(corners[0]).y + viewH * 0.5f;
-            float want = Mathf.Max(0f, viewH - contentH); // 0 = flush with the viewport bottom
+            // corner[0] is the bottom-left; express it relative to the viewport's own
+            // rect so the math is correct no matter what pivot the viewport has
+            float bottom = _viewportRect.InverseTransformPoint(corners[0]).y - vr.min.y; // 0 = viewport bottom
+            float want = Mathf.Max(0f, vr.height - contentH); // 0 = flush with the viewport bottom
             float d = want - bottom;
             if (Mathf.Abs(d) > 0.01f)
             {
@@ -753,11 +767,12 @@ namespace Narcopelago
         {
             if (_contentRect == null || _viewportRect == null)
                 return;
-            float viewW = _viewportRect.rect.width;
+            Rect vr = _viewportRect.rect;
             Vector3[] corners = new Vector3[4];
             _contentRect.GetWorldCorners(corners);
-            // corner[0] is the bottom-left; express it relative to the viewport left edge
-            float left = _viewportRect.InverseTransformPoint(corners[0]).x + viewW * 0.5f;
+            // corner[0] is the bottom-left; express it relative to the viewport's own
+            // rect so the math is correct no matter what pivot the viewport has
+            float left = _viewportRect.InverseTransformPoint(corners[0]).x - vr.min.x; // 0 = viewport left edge
             float d = 4f - left; // 4px margin, clear of the panel edge
             if (Mathf.Abs(d) > 0.01f)
             {
