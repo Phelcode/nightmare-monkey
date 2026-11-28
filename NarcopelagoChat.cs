@@ -1,10 +1,7 @@
 using Archipelago.MultiClient.Net;
 using Archipelago.MultiClient.Net.MessageLog.Messages;
 using Il2CppScheduleOne;
-using Il2CppScheduleOne.Cutscenes;
 using Il2CppScheduleOne.DevUtilities;
-using Il2CppScheduleOne.PlayerScripts;
-using Il2CppScheduleOne.PlayerTasks;
 using Il2CppScheduleOne.UI.Phone;
 using MelonLoader;
 using System;
@@ -19,9 +16,8 @@ namespace Narcopelago
 {
     /// <summary>
     /// In-game chat window connected to the Archipelago room chat.
-    /// Press Enter while playing (not on phone, not using a station, not in a
-    /// cutscene, not wanted) to open the window. Type and press Enter to send,
-    /// Escape to close.
+    /// The window is always visible while in a game scene. The input field is
+    /// only typable while the phone is open; press Enter in the field to send.
     /// </summary>
     public static class NarcopelagoChat
     {
@@ -41,37 +37,6 @@ namespace Narcopelago
         private const int MAX_MESSAGES_PER_BATCH = 20;
 
         /// <summary>
-        /// How often (in frames) the cutscene scan runs. FindObjectsOfType is
-        /// expensive, so it is throttled instead of running every frame.
-        /// </summary>
-        private const int CUTSCENE_CHECK_INTERVAL_FRAMES = 15;
-
-        /// <summary>
-        /// Frame counter for the throttled cutscene scan.
-        /// </summary>
-        private static int _cutsceneCheckCounter = 0;
-
-        /// <summary>
-        /// Whether we currently hold the gameplay input lock (chat window open).
-        /// </summary>
-        private static bool _inputLocked = false;
-
-        /// <summary>
-        /// GameInput.IsTyping value captured before we locked it.
-        /// </summary>
-        private static bool _prevIsTyping = false;
-
-        /// <summary>
-        /// PlayerMovement.CanMove value captured before we locked it.
-        /// </summary>
-        private static bool _prevCanMove = true;
-
-        /// <summary>
-        /// PlayerMovement.CanJump value captured before we locked it.
-        /// </summary>
-        private static bool _prevCanJump = true;
-
-        /// <summary>
         /// Tracks if we're in a game scene.
         /// </summary>
         private static bool _inGameScene = false;
@@ -87,14 +52,9 @@ namespace Narcopelago
         private static GameObject _root = null;
 
         /// <summary>
-        /// The chat window panel.
+        /// The chat window panel (always visible in game scenes).
         /// </summary>
         private static GameObject _panel = null;
-
-        /// <summary>
-        /// Small "Press Enter to chat" hint shown while the window is closed.
-        /// </summary>
-        private static GameObject _hint = null;
 
         /// <summary>
         /// The chat log text component.
@@ -102,14 +62,29 @@ namespace Narcopelago
         private static Text _logText = null;
 
         /// <summary>
-        /// The chat message input field.
+        /// The chat message input field (only typable while the phone is open).
         /// </summary>
         private static InputField _inputField = null;
 
         /// <summary>
-        /// Whether the chat window is currently open.
+        /// Phone open state from the previous frame, used to detect phone open/close.
         /// </summary>
-        private static bool _isOpen = false;
+        private static bool _wasPhoneOpen = false;
+
+        /// <summary>
+        /// Whether we currently hold the GameInput.IsTyping lock.
+        /// </summary>
+        private static bool _typingLockHeld = false;
+
+        /// <summary>
+        /// GameInput.IsTyping value captured before we locked it.
+        /// </summary>
+        private static bool _prevIsTyping = false;
+
+        /// <summary>
+        /// Frame counter used to throttle chat UI creation retries.
+        /// </summary>
+        private static int _uiRetryFrames = 0;
 
         /// <summary>
         /// Full chat history (rendered tail is shown in the window).
@@ -122,27 +97,19 @@ namespace Narcopelago
         private static readonly ConcurrentQueue<string> _incomingQueue = new ConcurrentQueue<string>();
 
         /// <summary>
-        /// Frame counter used to throttle chat UI creation retries.
-        /// </summary>
-        private static int _uiRetryFrames = 0;
-
-        /// <summary>
         /// Sets whether we're in a game scene.
         /// </summary>
         public static void SetInGameScene(bool inGame)
         {
             _inGameScene = inGame;
+            _wasPhoneOpen = false;
+            ReleaseTypingLock();
 
-            if (!inGame)
-            {
-                CloseChat();
-                if (_root != null)
-                    _root.SetActive(false);
-            }
-            else if (_root != null)
-            {
-                _root.SetActive(true);
-            }
+            if (!inGame && _inputField != null)
+                _inputField.DeactivateInputField();
+
+            if (_root != null)
+                _root.SetActive(inGame);
         }
 
         /// <summary>
@@ -195,7 +162,7 @@ namespace Narcopelago
         }
 
         /// <summary>
-        /// Process incoming chat messages and chat window input on the main thread.
+        /// Process incoming chat messages and chat input on the main thread.
         /// Call this from Core.OnUpdate().
         /// </summary>
         public static void ProcessMainThreadQueue()
@@ -222,36 +189,18 @@ namespace Narcopelago
                 RefreshLog();
             }
 
+            UpdateInputFocus();
+
             bool enterDown = Input.GetKeyDown(KeyCode.Return) || Input.GetKeyDown(KeyCode.KeypadEnter);
-            bool escapeDown = Input.GetKeyDown(KeyCode.Escape);
-
-            if (!_isOpen)
+            if (enterDown && _inputField != null && _inputField.isFocused)
             {
-                if (enterDown && CanOpenChat())
-                    OpenChat();
-            }
-            else
-            {
-                if (escapeDown)
-                {
-                    CloseChat();
-                }
-                else if (enterDown)
-                {
-                    string text = _inputField != null ? _inputField.text : null;
-                    if (!string.IsNullOrWhiteSpace(text))
-                        SendChat(text.Trim());
+                string text = _inputField.text;
+                if (!string.IsNullOrWhiteSpace(text))
+                    SendChat(text.Trim());
 
-                    if (_inputField != null)
-                    {
-                        _inputField.text = "";
-                        FocusInput();
-                    }
-                }
+                _inputField.text = "";
+                FocusInput();
             }
-
-            if (_hint != null)
-                _hint.SetActive(!_isOpen && CanOpenChat());
         }
 
         /// <summary>
@@ -278,6 +227,91 @@ namespace Narcopelago
             {
                 MelonLogger.Error($"[Chat] Error sending message: {ex.Message}");
             }
+        }
+
+        /// <summary>
+        /// The chat input is only typable while the phone is open: focus the
+        /// field when the phone opens and release it when the phone closes.
+        /// </summary>
+        private static void UpdateInputFocus()
+        {
+            bool phoneOpen = IsPhoneOpen();
+            if (phoneOpen == _wasPhoneOpen)
+                return;
+
+            _wasPhoneOpen = phoneOpen;
+
+            if (phoneOpen)
+            {
+                FocusInput();
+                HoldTypingLock();
+            }
+            else
+            {
+                if (_inputField != null)
+                    _inputField.DeactivateInputField();
+                ReleaseTypingLock();
+            }
+        }
+
+        /// <summary>
+        /// Checks whether the player's phone is currently open.
+        /// </summary>
+        private static bool IsPhoneOpen()
+        {
+            try
+            {
+                if (PlayerSingleton<Phone>.InstanceExists)
+                {
+                    var phone = PlayerSingleton<Phone>.Instance;
+                    return phone != null && phone.IsOpen;
+                }
+            }
+            catch { }
+
+            return false;
+        }
+
+        /// <summary>
+        /// Focuses the chat input field so the player can type immediately.
+        /// </summary>
+        private static void FocusInput()
+        {
+            if (_inputField == null)
+                return;
+
+            _inputField.ActivateInputField();
+            _inputField.Select();
+        }
+
+        /// <summary>
+        /// Sets the game's own GameInput.IsTyping flag so keystrokes in the chat
+        /// field are not also treated as gameplay buttons by the game.
+        /// </summary>
+        private static void HoldTypingLock()
+        {
+            if (_typingLockHeld)
+                return;
+
+            _typingLockHeld = true;
+            try
+            {
+                _prevIsTyping = GameInput.IsTyping;
+                GameInput.IsTyping = true;
+            }
+            catch { }
+        }
+
+        /// <summary>
+        /// Releases the GameInput.IsTyping lock taken by HoldTypingLock.
+        /// </summary>
+        private static void ReleaseTypingLock()
+        {
+            if (!_typingLockHeld)
+                return;
+
+            _typingLockHeld = false;
+            try { GameInput.IsTyping = _prevIsTyping; } catch { }
         }
 
         /// <summary>
@@ -315,225 +349,6 @@ namespace Narcopelago
             {
                 MelonLogger.Error($"[Chat] Error processing chat message: {ex.Message}");
             }
-        }
-
-        /// <summary>
-        /// Whether the chat window can be opened right now: in game, connected,
-        /// and not blocked (phone, station, cutscene, wanted).
-        /// </summary>
-        private static bool CanOpenChat()
-        {
-            if (!_inGameScene)
-                return false;
-
-            if (!IsConnected())
-                return false;
-
-            if (IsBlocked())
-                return false;
-
-            return true;
-        }
-
-        /// <summary>
-        /// Checks if we're currently connected to Archipelago.
-        /// </summary>
-        private static bool IsConnected()
-        {
-            var session = ConnectionHandler.CurrentSession;
-            if (session == null)
-                return false;
-
-            try
-            {
-                return session.Socket?.Connected ?? false;
-            }
-            catch
-            {
-                return false;
-            }
-        }
-
-        /// <summary>
-        /// Checks whether the player is currently in a state where the chat window
-        /// should not open: looking at the phone, using a station, in a cutscene,
-        /// or wanted by the police.
-        /// </summary>
-        private static bool IsBlocked()
-        {
-            try
-            {
-                if (PlayerSingleton<Phone>.InstanceExists)
-                {
-                    var phone = PlayerSingleton<Phone>.Instance;
-                    if (phone != null && phone.IsOpen)
-                        return true;
-                }
-            }
-            catch { }
-
-            var player = Player.Local;
-            if (player == null)
-                return true;
-
-            try
-            {
-                var crimeData = player.CrimeData;
-                if (crimeData != null && crimeData.CurrentPursuitLevel != PlayerCrimeData.EPursuitLevel.None)
-                    return true;
-            }
-            catch { }
-
-            try
-            {
-                if (Singleton<TaskManager>.InstanceExists)
-                {
-                    var taskManager = Singleton<TaskManager>.Instance;
-                    if (taskManager != null && taskManager.IsTaskActive)
-                        return true;
-                }
-            }
-            catch { }
-
-            if (_cutsceneCheckCounter++ >= CUTSCENE_CHECK_INTERVAL_FRAMES)
-            {
-                _cutsceneCheckCounter = 0;
-                try
-                {
-                    var cutscenes = UnityEngine.Object.FindObjectsOfType<Cutscene>();
-                    if (cutscenes != null)
-                    {
-                        for (int i = 0; i < cutscenes.Length; i++)
-                        {
-                            var cutscene = cutscenes[i];
-                            if (cutscene != null && cutscene.IsPlaying)
-                                return true;
-                        }
-                    }
-                }
-                catch { }
-            }
-
-            return false;
-        }
-
-        /// <summary>
-        /// Opens the chat window and focuses the input field.
-        /// </summary>
-        private static void OpenChat()
-        {
-            if (_panel == null)
-                return;
-
-            _isOpen = true;
-            _panel.SetActive(true);
-            if (_hint != null)
-                _hint.SetActive(false);
-            RefreshLog();
-            FocusInput();
-            LockGameInput();
-            MelonLogger.Msg("[Chat] Chat window opened");
-        }
-
-        /// <summary>
-        /// Closes the chat window.
-        /// </summary>
-        private static void CloseChat()
-        {
-            _isOpen = false;
-            if (_panel != null)
-                _panel.SetActive(false);
-            if (_inputField != null)
-                _inputField.DeactivateInputField();
-            UnlockGameInput();
-        }
-
-        /// <summary>
-        /// Locks gameplay input while the chat window is open so keystrokes go
-        /// to the chat field instead of the game (jump, movement, etc.).
-        /// Sets the game's own GameInput.IsTyping flag (which the game already
-        /// checks for buttons and movement axes) and disables move/jump/look.
-        /// </summary>
-        private static void LockGameInput()
-        {
-            if (_inputLocked)
-                return;
-            _inputLocked = true;
-
-            try
-            {
-                _prevIsTyping = GameInput.IsTyping;
-                GameInput.IsTyping = true;
-            }
-            catch { }
-
-            try
-            {
-                if (PlayerSingleton<PlayerMovement>.InstanceExists)
-                {
-                    var movement = PlayerSingleton<PlayerMovement>.Instance;
-                    if (movement != null)
-                    {
-                        _prevCanMove = movement.CanMove;
-                        _prevCanJump = movement.CanJump;
-                        movement.CanMove = false;
-                        movement.CanJump = false;
-                    }
-                }
-            }
-            catch { }
-
-            try
-            {
-                if (PlayerSingleton<PlayerCamera>.InstanceExists)
-                    PlayerSingleton<PlayerCamera>.Instance?.SetCanLook(false);
-            }
-            catch { }
-        }
-
-        /// <summary>
-        /// Releases the gameplay input lock taken by LockGameInput.
-        /// </summary>
-        private static void UnlockGameInput()
-        {
-            if (!_inputLocked)
-                return;
-            _inputLocked = false;
-
-            try { GameInput.IsTyping = _prevIsTyping; } catch { }
-
-            try
-            {
-                if (PlayerSingleton<PlayerMovement>.InstanceExists)
-                {
-                    var movement = PlayerSingleton<PlayerMovement>.Instance;
-                    if (movement != null)
-                    {
-                        movement.CanMove = _prevCanMove;
-                        movement.CanJump = _prevCanJump;
-                    }
-                }
-            }
-            catch { }
-
-            try
-            {
-                if (PlayerSingleton<PlayerCamera>.InstanceExists)
-                    PlayerSingleton<PlayerCamera>.Instance?.SetCanLook(true);
-            }
-            catch { }
-        }
-
-        /// <summary>
-        /// Focuses the chat input field so the player can type immediately.
-        /// </summary>
-        private static void FocusInput()
-        {
-            if (_inputField == null)
-                return;
-
-            _inputField.ActivateInputField();
-            _inputField.Select();
         }
 
         /// <summary>
@@ -588,7 +403,6 @@ namespace Narcopelago
                 }
 
                 BuildChatPanel(_root.transform);
-                BuildHint(_root.transform);
 
                 _root.SetActive(_inGameScene);
                 MelonLogger.Msg("[Chat] Chat UI created");
@@ -601,7 +415,6 @@ namespace Narcopelago
                     UnityEngine.Object.Destroy(_root);
                     _root = null;
                     _panel = null;
-                    _hint = null;
                     _logText = null;
                     _inputField = null;
                 }
@@ -610,7 +423,7 @@ namespace Narcopelago
         }
 
         /// <summary>
-        /// Builds the chat window panel (log + input), initially hidden.
+        /// Builds the always-visible chat window panel (log + input).
         /// </summary>
         private static void BuildChatPanel(Transform parent)
         {
@@ -675,7 +488,7 @@ namespace Narcopelago
             GameObject placeholderGO = new GameObject("Placeholder");
             placeholderGO.transform.SetParent(inputGO.transform, false);
             Text placeholder = placeholderGO.AddComponent<Text>();
-            placeholder.text = "Type a message... (Enter to send, Esc to close)";
+            placeholder.text = "Open your phone to type (Enter to send)";
             placeholder.font = Resources.GetBuiltinResource<Font>("Arial.ttf");
             placeholder.fontSize = 14;
             placeholder.color = new Color(1f, 1f, 1f, 0.4f);
@@ -701,33 +514,6 @@ namespace Narcopelago
 
             _inputField.textComponent = inputText;
             _inputField.placeholder = placeholder;
-
-            _panel.SetActive(false);
-        }
-
-        /// <summary>
-        /// Builds the small hint label shown while the chat window is closed.
-        /// </summary>
-        private static void BuildHint(Transform parent)
-        {
-            _hint = new GameObject("ChatHint");
-            _hint.transform.SetParent(parent, false);
-
-            Text hintText = _hint.AddComponent<Text>();
-            hintText.text = "Press Enter for Archipelago chat";
-            hintText.font = Resources.GetBuiltinResource<Font>("Arial.ttf");
-            hintText.fontSize = 14;
-            hintText.alignment = TextAnchor.LowerLeft;
-            hintText.color = new Color(1f, 1f, 1f, 0.6f);
-
-            RectTransform hintRect = hintText.GetComponent<RectTransform>();
-            hintRect.anchorMin = new Vector2(0f, 0f);
-            hintRect.anchorMax = new Vector2(0f, 0f);
-            hintRect.pivot = new Vector2(0f, 0f);
-            hintRect.anchoredPosition = new Vector2(20f, 4f);
-            hintRect.sizeDelta = new Vector2(300f, 20f);
-
-            _hint.SetActive(false);
         }
     }
 }
