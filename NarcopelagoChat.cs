@@ -643,14 +643,13 @@ namespace Narcopelago
                 }
 
                 BuildChatPanel(_root.transform);
-                RefreshLog();
 
                 _root.SetActive(_inGameScene);
                 MelonLogger.Msg("[Chat] Chat UI created");
             }
             catch (Exception ex)
             {
-                MelonLogger.Error($"[Chat] Failed to create chat UI: {ex.Message}");
+                MelonLogger.Error($"[Chat] Failed to create chat UI: {ex}");
                 if (_root != null)
                 {
                     UnityEngine.Object.Destroy(_root);
@@ -658,8 +657,23 @@ namespace Narcopelago
                     _panel = null;
                     _logText = null;
                     _inputField = null;
+                    _scrollRect = null;
+                    _viewportRect = null;
+                    _contentRect = null;
                 }
                 _uiRetryFrames = 120; // ~2 seconds before retrying
+                return;
+            }
+
+            // Render any history that arrived before the UI existed (outside the
+            // creation try/catch so a layout hiccup can't kill the whole UI).
+            try
+            {
+                RefreshLog();
+            }
+            catch (Exception ex)
+            {
+                MelonLogger.Error($"[Chat] Failed to render initial chat log: {ex.Message}");
             }
         }
 
