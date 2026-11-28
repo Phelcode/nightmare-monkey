@@ -8,6 +8,7 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Text;
 using UnityEngine;
+using UnityEngine.Events;
 using UnityEngine.EventSystems;
 using UnityEngine.UI;
 
@@ -34,7 +35,7 @@ namespace Narcopelago
         /// <summary>
         /// Maximum number of lines rendered in the chat log at once.
         /// </summary>
-        private const int MAX_VISIBLE_LINES = 12;
+        private const int MAX_VISIBLE_LINES = 8;
 
         /// <summary>
         /// Maximum incoming messages processed per frame.
@@ -188,13 +189,42 @@ namespace Narcopelago
             bool enterDown = Input.GetKeyDown(KeyCode.Return) || Input.GetKeyDown(KeyCode.KeypadEnter);
             if (enterDown && _inputField != null && _inputField.isFocused)
             {
-                string text = _inputField.text;
-                if (!string.IsNullOrWhiteSpace(text))
-                    SendChat(text.Trim());
+                SendAndClearInput();
+            }
+        }
 
+        /// <summary>
+        /// Callback for InputField.onEndEdit. UGUI consumes Return as "submit"
+        /// and deactivates the field, firing onEndEdit - send the message there
+        /// too so Enter reliably sends regardless of update order. The empty-text
+        /// guard makes sure the OnUpdate path and this path can't double-send.
+        /// </summary>
+        private static void OnInputEndEdit(string text)
+        {
+            if (!(Input.GetKeyDown(KeyCode.Return) || Input.GetKeyDown(KeyCode.KeypadEnter)))
+                return;
+
+            if (_inputField != null && !string.IsNullOrWhiteSpace(text))
+                SendChat(text.Trim());
+
+            if (_inputField != null)
+            {
                 _inputField.text = "";
                 FocusInput();
             }
+        }
+
+        /// <summary>
+        /// Sends the current input field text (if any), clears it and refocuses.
+        /// </summary>
+        private static void SendAndClearInput()
+        {
+            string text = _inputField.text;
+            if (!string.IsNullOrWhiteSpace(text))
+                SendChat(text.Trim());
+
+            _inputField.text = "";
+            FocusInput();
         }
 
         /// <summary>
@@ -439,7 +469,7 @@ namespace Narcopelago
             panelRect.anchorMax = new Vector2(0f, 0f);
             panelRect.pivot = new Vector2(0f, 0f);
             panelRect.anchoredPosition = new Vector2(20f, 20f);
-            panelRect.sizeDelta = new Vector2(540f, 320f);
+            panelRect.sizeDelta = new Vector2(400f, 200f);
 
             GameObject titleGO = new GameObject("Title");
             titleGO.transform.SetParent(_panel.transform, false);
@@ -461,7 +491,7 @@ namespace Narcopelago
             logGO.transform.SetParent(_panel.transform, false);
             _logText = logGO.AddComponent<Text>();
             _logText.font = Resources.GetBuiltinResource<Font>("Arial.ttf");
-            _logText.fontSize = 15;
+            _logText.fontSize = 14;
             _logText.alignment = TextAnchor.UpperLeft;
             _logText.color = Color.white;
             _logText.horizontalOverflow = HorizontalWrapMode.Wrap;
@@ -470,7 +500,7 @@ namespace Narcopelago
             RectTransform logRect = _logText.GetComponent<RectTransform>();
             logRect.anchorMin = new Vector2(0f, 0f);
             logRect.anchorMax = new Vector2(1f, 1f);
-            logRect.offsetMin = new Vector2(10f, 44f);
+            logRect.offsetMin = new Vector2(10f, 40f);
             logRect.offsetMax = new Vector2(-10f, -32f);
 
             GameObject inputGO = new GameObject("ChatInput");
@@ -515,6 +545,7 @@ namespace Narcopelago
 
             _inputField.textComponent = inputText;
             _inputField.placeholder = placeholder;
+            _inputField.onEndEdit.AddListener((UnityAction<string>)OnInputEndEdit);
         }
     }
 }
