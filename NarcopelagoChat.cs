@@ -285,25 +285,14 @@ namespace Narcopelago
                 if (Mathf.Abs(wheel) > 0.0001f &&
                     RectTransformUtility.RectangleContainsScreenPoint(_viewportRect, Input.mousePosition))
                 {
-                    // Work in "bottom coordinate" space (content bottom relative to the
-                    // viewport's own rect): 0 = newest visible at the bottom, negative =
-                    // scrolled up towards the oldest. Delta-based, so pivot-agnostic.
-                    Rect vr = _viewportRect.rect;
-                    float contentH = _contentRect.rect.height;
-                    Vector3[] corners = new Vector3[4];
-                    _contentRect.GetWorldCorners(corners);
-                    float bottom = _viewportRect.InverseTransformPoint(corners[0]).y - vr.min.y;
-                    float hi = Mathf.Max(0f, vr.height - contentH); // bottom-pinned (newest)
-                    float lo = Mathf.Min(0f, vr.height - contentH); // top-aligned (oldest)
-                    float want = Mathf.Clamp(bottom - wheel * WHEEL_SCROLL_SPEED, lo, hi); // wheel up = older
-                    float d = want - bottom;
-                    if (Mathf.Abs(d) > 0.01f)
-                    {
-                        Vector2 p = _contentRect.anchoredPosition;
-                        p.y += d;
-                        _contentRect.anchoredPosition = p;
-                    }
-                    _stickToBottom = want >= hi - 0.01f;
+                    // Content uses anchor (0,1) + pivot (0.5,1): anchoredPosition.y = 0 is
+                    // top-aligned (oldest), contentH - viewH is bottom-pinned (newest).
+                    float viewH = _viewportRect.rect.height;
+                    float maxY = Mathf.Max(0f, _contentRect.rect.height - viewH);
+                    Vector2 p = _contentRect.anchoredPosition;
+                    p.y = Mathf.Clamp(p.y - wheel * WHEEL_SCROLL_SPEED, 0f, maxY); // wheel up = older
+                    _contentRect.anchoredPosition = p;
+                    _stickToBottom = p.y >= maxY - 0.01f;
                     _pinToBottomPending = false;
                 }
             }
@@ -696,11 +685,7 @@ namespace Narcopelago
                 {
                     PinContentToBottom();
                     _pinToBottomPending = true; // re-asserted next frame, after layout
-                    Rect vr = _viewportRect.rect;
-                    Vector3[] dbgCorners = new Vector3[4];
-                    _contentRect.GetWorldCorners(dbgCorners);
-                    Vector3 bl = _viewportRect.InverseTransformPoint(dbgCorners[0]);
-                    MelonLogger.Msg($"[Chat] dbg: lines={_lines.Count} w={w:F1} viewH={vr.height:F1} pref={preferred:F1} contentH={contentHeight:F1} textRect={_logText.rectTransform.rect} contentRect={_contentRect.rect} viewRect={vr} pos={_contentRect.anchoredPosition} blLocal=({bl.x:F1},{bl.y:F1})");
+                    MelonLogger.Msg($"[Chat] dbg: lines={_lines.Count} w={w:F1} viewH={_viewportRect.rect.height:F1} pref={preferred:F1} contentH={contentHeight:F1} textRect={_logText.rectTransform.rect} contentRect={_contentRect.rect} pos={_contentRect.anchoredPosition}");
                 }
             }
             catch (Exception ex)
@@ -738,53 +723,35 @@ namespace Narcopelago
 
         /// <summary>
         /// Moves the scroll content so its bottom edge aligns with the viewport
-        /// bottom, i.e. the newest chat lines are the ones visible. Works as a
-        /// positional delta measured in viewport space, so it doesn't depend on
-        /// the content's anchor/pivot configuration.
+        /// bottom, i.e. the newest chat lines are the ones visible. The content uses
+        /// anchor (0,1) + pivot (0.5,1), so anchoredPosition.y = 0 is top-aligned and
+        /// contentH - viewH is bottom-flush. Absolute set (never integrated), because
+        /// measuring the corners back in the same frame does not reflect the write.
         /// </summary>
         private static void PinContentToBottom()
         {
             if (_contentRect == null || _viewportRect == null)
                 return;
-            Rect vr = _viewportRect.rect;
+            float viewH = _viewportRect.rect.height;
             float contentH = _contentRect.rect.height;
-            Vector3[] corners = new Vector3[4];
-            _contentRect.GetWorldCorners(corners);
-            // corner[0] is the bottom-left; express it relative to the viewport's own
-            // rect so the math is correct no matter what pivot the viewport has
-            float bottom = _viewportRect.InverseTransformPoint(corners[0]).y - vr.min.y; // 0 = viewport bottom
-            float want = Mathf.Max(0f, vr.height - contentH); // 0 = flush with the viewport bottom
-            float d = want - bottom;
-            if (Mathf.Abs(d) > 0.01f)
-            {
-                Vector2 p = _contentRect.anchoredPosition;
-                p.y += d;
-                _contentRect.anchoredPosition = p;
-            }
+            Vector2 p = _contentRect.anchoredPosition;
+            p.y = Mathf.Max(0f, contentH - viewH);
+            _contentRect.anchoredPosition = p;
         }
 
         /// <summary>
-        /// Forces the content's left edge to sit a few pixels inside the viewport's
-        /// left edge, measured as a positional delta in viewport space (independent
-        /// of anchor/pivot configuration), so the log can never drift sideways.
+        /// Locks the content's left edge 4px inside the viewport's left edge. With
+        /// anchor (0,1) + pivot (0.5,1), anchoredPosition.x = margin + width/2 does
+        /// exactly that. Absolute set every frame so the log can never drift sideways.
         /// </summary>
         private static void ClampContentX()
         {
             if (_contentRect == null || _viewportRect == null)
                 return;
-            Rect vr = _viewportRect.rect;
-            Vector3[] corners = new Vector3[4];
-            _contentRect.GetWorldCorners(corners);
-            // corner[0] is the bottom-left; express it relative to the viewport's own
-            // rect so the math is correct no matter what pivot the viewport has
-            float left = _viewportRect.InverseTransformPoint(corners[0]).x - vr.min.x; // 0 = viewport left edge
-            float d = 4f - left; // 4px margin, clear of the panel edge
-            if (Mathf.Abs(d) > 0.01f)
-            {
-                Vector2 p = _contentRect.anchoredPosition;
-                p.x += d;
-                _contentRect.anchoredPosition = p;
-            }
+            float w = ContentWidth();
+            Vector2 p = _contentRect.anchoredPosition;
+            p.x = 4f + w * 0.5f;
+            _contentRect.anchoredPosition = p;
         }
 
         /// <summary>
