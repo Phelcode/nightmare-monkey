@@ -1,6 +1,8 @@
 using Archipelago.MultiClient.Net;
 using Archipelago.MultiClient.Net.MessageLog.Messages;
+using Il2CppScheduleOne;
 using Il2CppScheduleOne.DevUtilities;
+using Il2CppScheduleOne.UI;
 using Il2CppScheduleOne.UI.Phone;
 using MelonLoader;
 using System;
@@ -20,10 +22,10 @@ namespace Narcopelago
     /// only typable while the phone is open; press Enter in the field to send
     /// (anything works, including Archipelago commands like !hint - their
     /// results are logged here too). The log also shows item sends (unlocks,
-    /// hints) and command results as they come in. No input lock is taken:
-    /// with the phone open the game already locks gameplay, and leaving
-    /// GameInput.IsTyping alone keeps the phone's own Esc (back) and Tab
-    /// (close phone) hotkeys working while typing.
+    /// hints) and command results as they come in. While the chat field is
+    /// focused we hold GameInput.IsTyping so letter hotkeys (e.g. T) don't
+    /// fire while typing; Esc (back) and Tab (close phone) are forwarded to
+    /// the phone manually on top of that lock.
     /// </summary>
     public static class NarcopelagoChat
     {
@@ -78,6 +80,21 @@ namespace Narcopelago
         private static bool _wasPhoneOpen = false;
 
         /// <summary>
+        /// Whether the chat input is active (phone opened while chat visible).
+        /// </summary>
+        private static bool _chatInputActive = false;
+
+        /// <summary>
+        /// Whether we currently hold the GameInput.IsTyping lock.
+        /// </summary>
+        private static bool _typingLockHeld = false;
+
+        /// <summary>
+        /// GameInput.IsTyping value captured before we locked it.
+        /// </summary>
+        private static bool _prevIsTyping = false;
+
+        /// <summary>
         /// Frame counter used to throttle chat UI creation retries.
         /// </summary>
         private static int _uiRetryFrames = 0;
@@ -99,6 +116,8 @@ namespace Narcopelago
         {
             _inGameScene = inGame;
             _wasPhoneOpen = false;
+            _chatInputActive = false;
+            ReleaseTypingLock();
 
             if (!inGame && _inputField != null)
                 _inputField.DeactivateInputField();
@@ -185,11 +204,29 @@ namespace Narcopelago
             }
 
             UpdateInputFocus();
+            UpdateTypingLock();
 
             bool enterDown = Input.GetKeyDown(KeyCode.Return) || Input.GetKeyDown(KeyCode.KeypadEnter);
-            if (enterDown && _inputField != null && _inputField.isFocused)
+            bool escapeDown = Input.GetKeyDown(KeyCode.Escape);
+            bool tabDown = Input.GetKeyDown(KeyCode.Tab);
+
+            if (_chatInputActive)
             {
-                SendAndClearInput();
+                if (escapeDown)
+                {
+                    // While IsTyping is held the phone ignores Esc, so forward it:
+                    // close the active phone app (back), or the phone itself.
+                    ForwardEscapeToPhone();
+                }
+                else if (tabDown)
+                {
+                    // Same for Tab (TogglePhone): close the phone.
+                    ClosePhone();
+                }
+                else if (enterDown && _inputField != null && _inputField.isFocused)
+                {
+                    SendAndClearInput();
+                }
             }
         }
 
@@ -267,12 +304,93 @@ namespace Narcopelago
 
             if (phoneOpen)
             {
+                _chatInputActive = true;
                 FocusInput();
             }
             else
             {
+                _chatInputActive = false;
                 if (_inputField != null)
                     _inputField.DeactivateInputField();
+            }
+        }
+
+        /// <summary>
+        /// Holds the game's GameInput.IsTyping flag while the chat field is
+        /// focused, so letter hotkeys (e.g. T for texts, which would close the
+        /// phone) are not triggered while typing. Esc/Tab are forwarded manually
+        /// instead (see ForwardEscapeToPhone / ClosePhone).
+        /// </summary>
+        private static void UpdateTypingLock()
+        {
+            bool wantLock = _chatInputActive && _inputField != null && _inputField.isFocused;
+
+            if (wantLock && !_typingLockHeld)
+            {
+                _typingLockHeld = true;
+                try
+                {
+                    _prevIsTyping = GameInput.IsTyping;
+                    GameInput.IsTyping = true;
+                }
+                catch { }
+            }
+            else if (!wantLock)
+            {
+                ReleaseTypingLock();
+            }
+        }
+
+        /// <summary>
+        /// Releases the GameInput.IsTyping lock if held.
+        /// </summary>
+        private static void ReleaseTypingLock()
+        {
+            if (!_typingLockHeld)
+                return;
+
+            _typingLockHeld = false;
+            try { GameInput.IsTyping = _prevIsTyping; } catch { }
+        }
+
+        /// <summary>
+        /// Forwards an Escape keypress to the phone: closes the active phone app
+        /// (back), or the phone itself when no app is open.
+        /// </summary>
+        private static void ForwardEscapeToPhone()
+        {
+            try
+            {
+                var phone = PlayerSingleton<Phone>.InstanceExists ? PlayerSingleton<Phone>.Instance : null;
+                if (phone != null && Phone.ActiveApp != null)
+                    phone.RequestCloseApp();
+                else
+                    ClosePhone();
+            }
+            catch (Exception ex)
+            {
+                MelonLogger.Error($"[Chat] Error forwarding Escape: {ex.Message}");
+            }
+        }
+
+        /// <summary>
+        /// Closes the phone through the game's own gameplay menu close path
+        /// (restores cursor, movement, look, etc.).
+        /// </summary>
+        private static void ClosePhone()
+        {
+            try
+            {
+                if (Singleton<GameplayMenu>.InstanceExists)
+                {
+                    var menu = Singleton<GameplayMenu>.Instance;
+                    if (menu != null && menu.IsOpen)
+                        menu.SetIsOpen(false);
+                }
+            }
+            catch (Exception ex)
+            {
+                MelonLogger.Error($"[Chat] Error closing phone: {ex.Message}");
             }
         }
 
