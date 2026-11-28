@@ -85,6 +85,16 @@ namespace Narcopelago
         private static bool _stickToBottom = true;
 
         /// <summary>
+        /// Set when the log was resized and should be pinned to the bottom next frame.
+        /// </summary>
+        private static bool _pinToBottomPending = false;
+
+        /// <summary>
+        /// Fixed width of the scroll content (panel 400 - margins - scrollbar).
+        /// </summary>
+        private const float CONTENT_WIDTH = 360f;
+
+        /// <summary>
         /// The chat message input field (only typable while the phone is open).
         /// </summary>
         private static InputField _inputField = null;
@@ -209,6 +219,16 @@ namespace Narcopelago
                 _uiRetryFrames--;
             else
                 EnsureUiCreated();
+
+            // Pin the log to the bottom one frame after its content was resized,
+            // so the layout is fully settled when the position is applied.
+            if (_pinToBottomPending && _scrollRect != null)
+            {
+                _pinToBottomPending = false;
+                Canvas.ForceUpdateCanvases();
+                _scrollRect.verticalNormalizedPosition = 0f; // 0 = bottom (newest)
+                Canvas.ForceUpdateCanvases();
+            }
 
             int processed = 0;
             while (processed < MAX_MESSAGES_PER_BATCH && _incomingQueue.TryDequeue(out string line))
@@ -605,15 +625,14 @@ namespace Narcopelago
                 float preferred = 0f;
                 try { preferred = _logText.preferredHeight; }
                 catch { preferred = (_lines.Count + 1) * 18f; } // fallback: ~18px per 14pt line
+                if (preferred <= 0f)
+                    preferred = (_lines.Count + 1) * 18f;
                 float contentHeight = Mathf.Max(viewportHeight, preferred + 4f);
-                _contentRect.sizeDelta = new Vector2(_contentRect.sizeDelta.x, contentHeight);
+                _contentRect.sizeDelta = new Vector2(CONTENT_WIDTH, contentHeight);
 
                 Canvas.ForceUpdateCanvases();
                 if (_stickToBottom)
-                {
-                    _scrollRect.verticalNormalizedPosition = 0f; // 0 = bottom (newest)
-                    Canvas.ForceUpdateCanvases();
-                }
+                    _pinToBottomPending = true; // applied next frame, after layout
             }
             catch (Exception ex)
             {
@@ -754,12 +773,13 @@ namespace Narcopelago
             GameObject contentGO = new GameObject("ChatLogContent");
             contentGO.transform.SetParent(viewportGO.transform, false);
             _contentRect = contentGO.AddComponent<RectTransform>(); // plain GameObject has no RectTransform until one is added
+            // Fixed width (not stretched) so preferredHeight wraps text correctly
+            // even before the first layout pass.
             _contentRect.anchorMin = new Vector2(0f, 1f);
-            _contentRect.anchorMax = new Vector2(1f, 1f);
+            _contentRect.anchorMax = new Vector2(0f, 1f);
             _contentRect.pivot = new Vector2(0.5f, 1f);
-            _contentRect.offsetMin = new Vector2(0f, 0f);
-            _contentRect.offsetMax = new Vector2(-20f, 0f); // leave room for the scrollbar
-            _contentRect.anchoredPosition = new Vector2(0f, 0f);
+            _contentRect.sizeDelta = new Vector2(CONTENT_WIDTH, 0f);
+            _contentRect.anchoredPosition = new Vector2(190f, 0f); // centered in the 380px viewport, clear of the scrollbar
 
             _logText = contentGO.AddComponent<Text>();
             _logText.font = Resources.GetBuiltinResource<Font>("Arial.ttf");
