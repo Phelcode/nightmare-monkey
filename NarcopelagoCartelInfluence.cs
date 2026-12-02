@@ -39,6 +39,17 @@ namespace Narcopelago
         private static Dictionary<string, int> _influenceChecksCompleted = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
 
         /// <summary>
+        /// Tracks influence checks that were blocked because influence was already at zero.
+        /// Key: Region name, Value: count of blocked checks waiting to be sent once the area unlocks.
+        /// </summary>
+        private static Dictionary<string, int> _blockedInfluenceChecks = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>
+        /// Tracks if the cartel has been beaten. Once beaten, influence can be lowered to zero in all areas.
+        /// </summary>
+        private static bool _cartelBeaten = false;
+
+        /// <summary>
         /// Thread-safe queue for influence reductions that need to be processed on the main thread.
         /// Tuple: (region name, amount to reduce as float)
         /// </summary>
@@ -222,6 +233,20 @@ namespace Narcopelago
                 return;
             }
 
+            // You can't lower influence once it's at zero, so the check is blocked
+            // until the area unlocks (influence items received)
+            float currentInfluence = GetCurrentInfluence(region);
+            if (currentInfluence <= 0f)
+            {
+                if (!_blockedInfluenceChecks.ContainsKey(region))
+                {
+                    _blockedInfluenceChecks[region] = 0;
+                }
+                _blockedInfluenceChecks[region]++;
+                MelonLogger.Msg($"[CartelInfluence] Influence in '{region}' is already 0 - blocking check {currentCheckCount + 1} until the area unlocks");
+                return;
+            }
+
             // Send the next check
             int nextCheck = currentCheckCount + 1;
             MelonLogger.Msg($"[CartelInfluence] Activity '{activityType}' completed in '{region}' - sending check {nextCheck}");
@@ -245,6 +270,87 @@ namespace Narcopelago
             // Queue influence reduction (0.1 = 10%)
             float reductionAmount = -0.1f;
             _mainThreadInfluenceQueue.Enqueue((region, reductionAmount));
+
+            // As soon as the area unlocks, send any influence checks that were blocked at zero influence
+            FlushBlockedInfluenceChecks(region);
+        }
+
+        /// <summary>
+        /// Sends any influence checks that were blocked because influence was already at zero.
+        /// </summary>
+        private static void FlushBlockedInfluenceChecks(string region)
+        {
+            if (!_blockedInfluenceChecks.TryGetValue(region, out int blocked) || blocked <= 0)
+            {
+                return;
+            }
+
+            _blockedInfluenceChecks[region] = 0;
+            MelonLogger.Msg($"[CartelInfluence] Area '{region}' unlocked - sending {blocked} blocked influence check(s)");
+
+            for (int i = 0; i < blocked; i++)
+            {
+                int currentCheckCount = GetInfluenceChecksCompleted(region);
+                if (currentCheckCount >= 7)
+                {
+                    MelonLogger.Msg($"[CartelInfluence] Already sent all 7 checks for '{region}' - dropping remaining blocked checks");
+                    break;
+                }
+                SendInfluenceCheck(region, currentCheckCount + 1);
+            }
+        }
+
+        /// <summary>
+        /// Gets the current cartel influence for a region (0-1).
+        /// </summary>
+        public static float GetCurrentInfluence(string region)
+        {
+            try
+            {
+                if (!NetworkSingleton<Cartel>.InstanceExists)
+                    return 1f;
+                var cartel = NetworkSingleton<Cartel>.Instance;
+                if (cartel?.Influence == null)
+                    return 1f;
+                if (!Enum.TryParse<EMapRegion>(region, true, out var mapRegion))
+                    return 1f;
+                return cartel.Influence.GetInfluence(mapRegion);
+            }
+            catch
+            {
+                return 1f;
+            }
+        }
+
+        /// <summary>
+        /// Called when the cartel is beaten (final quest completed).
+        /// Sends all remaining influence checks and sets influence to zero in all areas.
+        /// Does not unlock any areas - region unlocks can still be sent as checks.
+        /// </summary>
+        public static void OnCartelBeaten()
+        {
+            if (_cartelBeaten)
+            {
+                return;
+            }
+            _cartelBeaten = true;
+
+            MelonLogger.Msg("[CartelInfluence] Cartel beaten - sending all remaining influence checks and setting influence to zero in all areas");
+
+            foreach (var region in ValidRegions)
+            {
+                // Send all remaining influence checks for this region
+                for (int check = GetInfluenceChecksCompleted(region) + 1; check <= 7; check++)
+                {
+                    SendInfluenceCheck(region, check);
+                }
+
+                // Drop any still-blocked checks (all checks are sent above anyway)
+                _blockedInfluenceChecks[region] = 0;
+
+                // Queue zeroing influence in this area (processed on the main thread)
+                _mainThreadInfluenceQueue.Enqueue((region, -1f));
+            }
         }
 
         /// <summary>
@@ -418,6 +524,11 @@ namespace Narcopelago
                 }
 
                 float currentInfluence = cartel.Influence.GetInfluence(mapRegion);
+                if (currentInfluence <= 0f)
+                {
+                    MelonLogger.Msg($"[CartelInfluence] Influence in '{region}' is already 0 - cannot lower further");
+                    return;
+                }
                 float targetInfluence = Math.Max(0f, currentInfluence + amount);
 
                 MelonLogger.Msg($"[CartelInfluence] Applying AP influence reduction in '{region}': {currentInfluence} -> {targetInfluence}");
@@ -474,6 +585,10 @@ namespace Narcopelago
         /// </summary>
         public static float GetMinimumInfluenceForRegion(string region)
         {
+            if (_cartelBeaten)
+            {
+                return 0f;
+            }
             int itemsReceived = GetInfluenceItemsReceived(region);
             float startingInfluence = GetStartingInfluenceForRegion(region);
             float minInfluence = startingInfluence - (itemsReceived * 0.1f);
@@ -487,6 +602,8 @@ namespace Narcopelago
         {
             _influenceItemsReceived.Clear();
             _influenceChecksCompleted.Clear();
+            _blockedInfluenceChecks.Clear();
+            _cartelBeaten = false;
             _inGameScene = false;
             while (_mainThreadInfluenceQueue.TryDequeue(out _)) { }
         }

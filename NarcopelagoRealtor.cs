@@ -39,17 +39,6 @@ namespace Narcopelago
         private static ConcurrentQueue<string> _pendingUnlocks = new ConcurrentQueue<string>();
 
         /// <summary>
-        /// Tracks which owned properties we temporarily added back to UnownedProperties
-        /// so the game's dialogue system handles them normally.
-        /// </summary>
-        private static HashSet<string> _spoofedUnownedProperties = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-        /// <summary>
-        /// Tracks which owned businesses we temporarily added back to UnownedBusinesses.
-        /// </summary>
-        private static HashSet<string> _spoofedUnownedBusinesses = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-        /// <summary>
         /// Tracks if we're in a game scene.
         /// </summary>
         private static bool _inGameScene = false;
@@ -251,11 +240,23 @@ namespace Narcopelago
         /// </summary>
         public static bool ShouldShowPurchaseOption(string propertyName, bool isBusiness)
         {
+            // If the property/business is already owned (e.g. received as an AP item),
+            // it can no longer be bought at the realtor - hide the option
+            var ownedProperty = FindPropertyByName(propertyName);
+            if (ownedProperty != null && ownedProperty.IsOwned)
+            {
+                return false;
+            }
+
+            var ownedBusiness = FindBusinessByName(propertyName);
+            if (ownedBusiness != null && ownedBusiness.IsOwned)
+            {
+                return false;
+            }
+
             // If already purchased (location checked) but not unlocked, hide the option
             if (HasPurchasedProperty(propertyName))
             {
-                // Only show if we have the AP item and it's not already owned
-                // The actual ownership check is done by the game
                 return false;
             }
 
@@ -282,22 +283,6 @@ namespace Narcopelago
         #endregion
 
         #region Private Methods
-
-        /// <summary>
-        /// Public method to send location check (used by patches for already-owned properties).
-        /// </summary>
-        public static void SendPurchaseLocationCheckPublic(string propertyName)
-        {
-            SendPurchaseLocationCheck(propertyName);
-        }
-
-        /// <summary>
-        /// Public method to mark a property as purchased (used by patches for already-owned properties).
-        /// </summary>
-        public static void MarkAsPurchased(string propertyName)
-        {
-            _purchaseLocationChecked.Add(propertyName);
-        }
 
         /// <summary>
         /// Sends the location check for a property purchase.
@@ -540,93 +525,14 @@ namespace Narcopelago
             }
         }
 
-        /// <summary>
-        /// Ensures an owned property is temporarily in the UnownedProperties list so
-        /// the game's entire dialogue flow (price display, fund checks, etc.) works.
-        /// </summary>
-        public static void EnsurePropertyInUnownedList(Property property)
-        {
-            if (property == null || !property.IsOwned) return;
-            if (_spoofedUnownedProperties.Contains(property.PropertyName)) return;
-
-            // Check it's not already in the list
-            var unowned = Property.UnownedProperties;
-            for (int i = 0; i < unowned.Count; i++)
-            {
-                if (unowned[i] != null && string.Equals(unowned[i].PropertyName, property.PropertyName, StringComparison.OrdinalIgnoreCase))
-                    return;
-            }
-
-            unowned.Add(property);
-            _spoofedUnownedProperties.Add(property.PropertyName);
-            MelonLogger.Msg($"[Realtor] Temporarily added '{property.PropertyName}' to UnownedProperties for dialogue");
-        }
-
-        /// <summary>
-        /// Ensures an owned business is temporarily in the UnownedBusinesses list.
-        /// </summary>
-        public static void EnsureBusinessInUnownedList(Business business)
-        {
-            if (business == null || !business.IsOwned) return;
-            if (_spoofedUnownedBusinesses.Contains(business.PropertyName)) return;
-
-            var unowned = Business.UnownedBusinesses;
-            for (int i = 0; i < unowned.Count; i++)
-            {
-                if (unowned[i] != null && string.Equals(unowned[i].PropertyName, business.PropertyName, StringComparison.OrdinalIgnoreCase))
-                    return;
-            }
-
-            unowned.Add(business);
-            _spoofedUnownedBusinesses.Add(business.PropertyName);
-            MelonLogger.Msg($"[Realtor] Temporarily added '{business.PropertyName}' to UnownedBusinesses for dialogue");
-        }
-
-        /// <summary>
-        /// Removes a property from UnownedProperties if we spoofed it in.
-        /// </summary>
-        public static void RemovePropertyFromUnownedList(string propertyName)
-        {
-            if (!_spoofedUnownedProperties.Remove(propertyName)) return;
-
-            var unowned = Property.UnownedProperties;
-            for (int i = unowned.Count - 1; i >= 0; i--)
-            {
-                if (unowned[i] != null && string.Equals(unowned[i].PropertyName, propertyName, StringComparison.OrdinalIgnoreCase))
-                {
-                    unowned.RemoveAt(i);
-                    MelonLogger.Msg($"[Realtor] Removed '{propertyName}' from UnownedProperties after purchase");
-                    return;
-                }
-            }
-        }
-
-        /// <summary>
-        /// Removes a business from UnownedBusinesses if we spoofed it in.
-        /// </summary>
-        public static void RemoveBusinessFromUnownedList(string businessName)
-        {
-            if (!_spoofedUnownedBusinesses.Remove(businessName)) return;
-
-            var unowned = Business.UnownedBusinesses;
-            for (int i = unowned.Count - 1; i >= 0; i--)
-            {
-                if (unowned[i] != null && string.Equals(unowned[i].PropertyName, businessName, StringComparison.OrdinalIgnoreCase))
-                {
-                    unowned.RemoveAt(i);
-                    MelonLogger.Msg($"[Realtor] Removed '{businessName}' from UnownedBusinesses after purchase");
-                    return;
-                }
-            }
-        }
-
         #endregion
     }
 
     /// <summary>
     /// Harmony patch for DialogueHandler_EstateAgent.DialogueCallback
     /// Intercepts property/business purchases to send location checks and conditionally block unlocks.
-    /// Also handles the case where properties are already owned (from AP) but need location checks.
+    /// Properties/businesses that are already owned (e.g. received as AP items) cannot be bought
+    /// at the realtor, so no purchase and no purchase check happens for them.
     /// </summary>
     [HarmonyPatch(typeof(DialogueHandler_EstateAgent), "DialogueCallback")]
     public class DialogueHandler_EstateAgent_DialogueCallback_Patch
@@ -672,26 +578,9 @@ namespace Narcopelago
 
                     if (isAlreadyOwned)
                     {
-                        // Validate funds before charging
-                        float balance = Il2CppScheduleOne.DevUtilities.NetworkSingleton<Il2CppScheduleOne.Money.MoneyManager>.Instance.onlineBalance;
-                        if (balance < _pendingProperty.Price)
-                        {
-                            MelonLogger.Msg($"[PATCH] CONFIRM_BUY blocked for '{propertyName}' - insufficient funds (have: {balance}, need: {_pendingProperty.Price})");
-                            _pendingProperty = null;
-                            return false;
-                        }
-
-                        // Property already owned via AP - charge the player and send the location check
-                        Il2CppScheduleOne.DevUtilities.NetworkSingleton<Il2CppScheduleOne.Money.MoneyManager>.Instance.CreateOnlineTransaction(
-                            propertyName + " purchase", 
-                            0f - _pendingProperty.Price, 
-                            1f, 
-                            string.Empty);
-
-                        NarcopelagoRealtor.SendPurchaseLocationCheckPublic(propertyName);
-                        NarcopelagoRealtor.MarkAsPurchased(propertyName);
-                        NarcopelagoRealtor.RemovePropertyFromUnownedList(propertyName);
-                        MelonLogger.Msg($"[PATCH] Property '{propertyName}' already owned - payment processed, location check sent");
+                        // Property already owned (e.g. received as an AP item) - it can no longer
+                        // be bought at the realtor, so no purchase and no purchase check are sent
+                        MelonLogger.Msg($"[PATCH] Property '{propertyName}' already owned - cannot buy it at the realtor, no check sent");
                         _pendingProperty = null;
                         return false; // Skip original - don't try to buy what we already own
                     }
@@ -723,26 +612,9 @@ namespace Narcopelago
 
                     if (isAlreadyOwned)
                     {
-                        // Validate funds before charging
-                        float balance = Il2CppScheduleOne.DevUtilities.NetworkSingleton<Il2CppScheduleOne.Money.MoneyManager>.Instance.onlineBalance;
-                        if (balance < _pendingBusiness.Price)
-                        {
-                            MelonLogger.Msg($"[PATCH] CONFIRM_BUY_BUSINESS blocked for '{businessName}' - insufficient funds (have: {balance}, need: {_pendingBusiness.Price})");
-                            _pendingBusiness = null;
-                            return false;
-                        }
-
-                        // Business already owned via AP - charge the player and send the location check
-                        Il2CppScheduleOne.DevUtilities.NetworkSingleton<Il2CppScheduleOne.Money.MoneyManager>.Instance.CreateOnlineTransaction(
-                            businessName + " purchase", 
-                            0f - _pendingBusiness.Price, 
-                            1f, 
-                            string.Empty);
-
-                        NarcopelagoRealtor.SendPurchaseLocationCheckPublic(businessName);
-                        NarcopelagoRealtor.MarkAsPurchased(businessName);
-                        NarcopelagoRealtor.RemoveBusinessFromUnownedList(businessName);
-                        MelonLogger.Msg($"[PATCH] Business '{businessName}' already owned - payment processed, location check sent");
+                        // Business already owned (e.g. received as an AP item) - it can no longer
+                        // be bought at the realtor, so no purchase and no purchase check are sent
+                        MelonLogger.Msg($"[PATCH] Business '{businessName}' already owned - cannot buy it at the realtor, no check sent");
                         _pendingBusiness = null;
                         return false; // Skip original - don't try to buy what we already own
                     }
@@ -840,11 +712,9 @@ namespace Narcopelago
 
         /// <summary>
         /// Postfix to control visibility. We need to handle:
-        /// 1. Force SHOW owned properties if location check not complete (override game hiding them)
+        /// 1. Force HIDE owned properties/businesses (they can no longer be bought at the realtor)
         /// 2. Force HIDE any properties if location check IS complete
-        /// 3. Temporarily add owned AP properties to UnownedProperties/UnownedBusinesses so the
-        ///    game's entire dialogue flow (price display, fund checks) works naturally
-        /// 4. Let the game handle everything else
+        /// 3. Let the game handle everything else
         /// </summary>
         static void Postfix(string choiceLabel, ref bool __result)
         {
@@ -867,6 +737,13 @@ namespace Narcopelago
                     if (Data_Locations.GetLocationId(locationName) <= 0)
                         return;
 
+                    // An already-owned business can no longer be bought at the realtor - hide it
+                    if (business.IsOwned)
+                    {
+                        __result = false;
+                        return;
+                    }
+
                     bool locationComplete = NarcopelagoRealtor.HasCompletedPurchaseLocation(business.PropertyName);
                     if (locationComplete)
                     {
@@ -874,11 +751,6 @@ namespace Narcopelago
                         return;
                     }
 
-                    // Show the business and ensure it's in UnownedBusinesses
-                    if (business.IsOwned)
-                    {
-                        NarcopelagoRealtor.EnsureBusinessInUnownedList(business);
-                    }
                     __result = true;
                     return;
                 }
@@ -898,6 +770,13 @@ namespace Narcopelago
                     if (Data_Locations.GetLocationId(locationName) <= 0)
                         return;
 
+                    // An already-owned property can no longer be bought at the realtor - hide it
+                    if (property.IsOwned)
+                    {
+                        __result = false;
+                        return;
+                    }
+
                     bool locationComplete = NarcopelagoRealtor.HasCompletedPurchaseLocation(property.PropertyName);
                     if (locationComplete)
                     {
@@ -905,12 +784,6 @@ namespace Narcopelago
                         return;
                     }
 
-                    // Show the property and ensure it's in UnownedProperties so the
-                    // game's dialogue code can find it for price display + fund checks
-                    if (property.IsOwned)
-                    {
-                        NarcopelagoRealtor.EnsurePropertyInUnownedList(property);
-                    }
                     __result = true;
                     return;
                 }

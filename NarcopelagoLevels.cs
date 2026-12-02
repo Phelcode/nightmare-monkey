@@ -51,6 +51,12 @@ namespace Narcopelago
         private static bool _westvilleRegionReceived = false;
 
         /// <summary>
+        /// Tracks if the Westville "unlocked" canvas has already been shown this session,
+        /// so it is not re-announced at the start of every day.
+        /// </summary>
+        private static bool _westvilleUnlockAnnounced = false;
+
+        /// <summary>
         /// Queue for unlocks that need to be processed on the main thread.
         /// </summary>
         private static ConcurrentQueue<string> _pendingUnlocks = new ConcurrentQueue<string>();
@@ -147,6 +153,12 @@ namespace Narcopelago
                     {
                         MelonLogger.Msg("[Levels] Applying Westville Region unlock");
                         regionData.SetUnlocked();
+                    }
+
+                    // Only announce the unlock once per session - not at the start of every day
+                    if (!_westvilleUnlockAnnounced)
+                    {
+                        _westvilleUnlockAnnounced = true;
                         Singleton<RegionUnlockedCanvas>.Instance?.QueueUnlocked(EMapRegion.Westville);
                     }
                 }
@@ -481,6 +493,7 @@ namespace Narcopelago
             _unlockedItems.Clear();
             _warehouseAccessReceived = false;
             _westvilleRegionReceived = false;
+            _westvilleUnlockAnnounced = false;
             while (_pendingUnlocks.TryDequeue(out _)) { }
             _inGameScene = false;
             _syncPending = false;

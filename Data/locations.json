@@ -415,8 +415,8 @@
     },
     "Mixing Mania|Purchase a mixing station from the hardware store": {
         "region": "Mixing Mania",
-        "requirements": {"randomize_level_unlocks" : {"has": "Mixing Station Unlock"}},
-        "tags": ["Mission", "Permanent", "Level Up Reward Required"],
+        "requirements": true,
+        "tags": ["Mission", "Permanent"],
         "modern_id": 61
     },
     "Mixing Mania|Place the mixing station": {
