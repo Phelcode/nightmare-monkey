@@ -114,6 +114,9 @@ namespace Narcopelago
             // Update networth display UI
             NarcopelagoNetworthDisplay.ProcessMainThreadQueue();
 
+            // Process in-game Archipelago chat window input and messages
+            NarcopelagoChat.ProcessMainThreadQueue();
+
             // Debug: message stress test keybind ('-' to toggle)
             // NarcopelagoMessageStressTest.Update();
 
@@ -151,6 +154,7 @@ namespace Narcopelago
             NarcopelagoSave.SetInGameScene(isGameScene);
             NarcopelagoQuestRepair.SetInGameScene(isGameScene);
             NarcopelagoNetworthDisplay.SetInGameScene(isGameScene);
+            NarcopelagoChat.SetInGameScene(isGameScene);
 
             // When entering a game scene, sync customer/dealer/supplier unlocks from Archipelago
             if (isGameScene && NarcopelagoItems.IsInitialized)

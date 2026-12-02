@@ -121,6 +121,9 @@ namespace Narcopelago
                     // Subscribe to Archipelago message events for phone contacts
                     NarcopelagoAPContacts.SubscribeToEvents(session);
 
+                    // Subscribe to Archipelago chat for the in-game chat window
+                    NarcopelagoChat.SubscribeToEvents(session);
+
                     NarcopelagoConfig.Save(LastHost, LastPort, LastSlotName, LastPassword);
 
                 }
